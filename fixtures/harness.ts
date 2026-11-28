@@ -32,14 +32,23 @@ export async function gotoCertWarm(page: Page, url: string): Promise<void> {
   const deadline = Date.now() + 10_000;
   for (let attempt = 0; ; attempt++) {
     try {
-      await page.goto(url, { waitUntil: 'domcontentloaded' });
+      // A cold app on a fresh env can exceed Playwright's default 30s
+      // navigation budget: the first request races the on-demand TLS mint,
+      // then the Flutter engine boots and fetches canvaskit. Treat a timeout
+      // as a warmup miss rather than a failure, and give each attempt room.
+      await page.goto(url, {
+        waitUntil: 'domcontentloaded',
+        timeout: 60_000,
+      });
       return;
     } catch (e) {
       const msg = String(e);
       const transient =
         msg.includes('ERR_SSL_PROTOCOL_ERROR') ||
         msg.includes('ERR_CONNECTION_RESET') ||
-        msg.includes('net::ERR_ABORTED');
+        msg.includes('net::ERR_ABORTED') ||
+        msg.includes('Timeout') ||
+        msg.includes('ETIMEDOUT');
       if (!transient || Date.now() >= deadline) throw e;
       logStep(`[step] gotoCertWarm: attempt ${attempt} failed (${msg.slice(0, 80)}), retrying`);
       await page.waitForTimeout(750);
@@ -151,7 +160,13 @@ export async function signInOnAuth8(page: Page, email: string, password: string)
   // unconditionally times out on the HTML variant, which then surfaced as the
   // opaque "Staff sign-in did not land" failure while the form was in fact
   // fully rendered.
-  const isFlutterUi = await page
+  // Detection is RE-EVALUATED inside the wait loop, not decided once: on a cold
+  // device the Flutter semantics tree mounts AFTER the first 2-second window, so
+  // `isFlutterUi` was frozen at false, the HTML selectors matched nothing on a
+  // Flutter form, and the failure read "sign-in form never rendered" while the
+  // page snapshot showed a fully rendered form (observed on the staff SSO
+  // sign-in right after an emulator reboot).
+  let isFlutterUi = await page
     .waitForSelector('flt-semantics', { timeout: 2_000 })
     .then(() => true)
     .catch(() => false);
@@ -163,6 +178,12 @@ export async function signInOnAuth8(page: Page, email: string, password: string)
   let emailVisible = false;
   for (let attempt = 0; attempt < 3; attempt++) {
     try {
+      if (!isFlutterUi) {
+        isFlutterUi = await page
+          .waitForSelector('flt-semantics', { timeout: 1_000 })
+          .then(() => true)
+          .catch(() => false);
+      }
       if (isFlutterUi) {
         await waitForFlutterText(page, 'Email', 2_000);
       } else {
@@ -221,15 +242,61 @@ export async function signInOnAuth8(page: Page, email: string, password: string)
   await typeFlutterField(page, 'Email', email);
   await page.waitForTimeout(300);
   await clickFlutterButton(page, 'Continue', true);
-  await waitForFlutterText(page, 'Password', 4_000);
+  // The form re-lays-out under the cursor (validation text, step animation), so
+  // a click can land on the field or nowhere and still report success - the
+  // credential step never rendered and the sign-in silently stalled at
+  // /v1/sign-in/identify (observed on a cold first load). Verify the step
+  // actually advanced and RE-CLICK when it did not.
+  try {
+    await waitForFlutterText(page, 'Password', 4_000);
+  } catch {
+    await clickFlutterButton(page, 'Continue', true);
+    await waitForFlutterText(page, 'Password', 6_000);
+  }
   await page.waitForTimeout(300);
   await typeFlutterField(page, 'Password', password);
+  // VERIFY the value reached the credential step before submitting. Flutter web
+  // re-creates its editing host while the step animates in, so a write can land
+  // in a soon-to-be-discarded element and vanish; the submit then 401s (or never
+  // fires) and the failure reads as a generic "did not sign in".
+  for (let check = 0; check < 3; check++) {
+    const v = await page.evaluate(
+      (): string =>
+        Array.from(document.querySelectorAll('input'))
+          .map((e) => e.value || '')
+          .join('|'),
+    );
+    if (v.includes(password)) break;
+    await page.waitForTimeout(400);
+    await typeFlutterField(page, 'Password', password);
+  }
   await page.waitForTimeout(300);
   // Submit the credential step (button label is "Sign in" on step 2 -
   // exact match so "Sign in with passkey" is never clicked).
-  await clickFlutterButton(page, 'Sign in', true);
-  // Wait for the sign-in API response (Set-Cookie + OAuth callback redirect).
-  await page.waitForTimeout(500);
+  //
+  // Click, and RETRY until the page leaves the sign-in form.
+  //
+  // Do NOT press Escape "to dismiss autofill": Escape CANCELS the focused
+  // Flutter field's editing state, so the controller loses the password the DOM
+  // still shows, the form validates it as empty, and NO request is sent - which
+  // looks exactly like a dead button (identify -> 200, then silence). Retrying
+  // the click is what actually gets past a click that landed while the layout
+  // was still moving.
+  for (let attempt = 0; attempt < 5; attempt++) {
+    await clickFlutterButton(page, 'Sign in', true, 4_000).catch(() => undefined);
+    for (let wait = 0; wait < 6; wait++) {
+      await page.waitForTimeout(400);
+      if (!page.url().includes('sign-in')) return;
+    }
+  }
+  // Still on the form: log what it holds so the next diagnosis is direct.
+  const held = await page.evaluate(
+    (): string =>
+      Array.from(document.querySelectorAll('input'))
+        .map((e) => `${e.type}:${e.value ? 'set' : 'empty'}`)
+        .join(','),
+  );
+  logStep(`[step] signInOnAuth8: submit did not leave the form (${held})`);
 }
 
 /** Sign up a customer through an app (e.g. eBank at www.ibank.<domain>). */
@@ -456,12 +523,38 @@ export async function signInToTenantAuth8(
     logStep(`[step] signInToTenantAuth8: silent SSO for ${email} (live auth session)`);
     return;
   }
-  await waitForURLContains(page, '/sign-in', 5_000);
-  // Wait for the auth8 Flutter app to fully boot after the full page
-  // navigation from the eBank app. The form fields need to be ready
-  // before typing.
-  await waitForFlutterSemantics(page, 2_000);
-  await waitForFlutterText(page, 'Email', 2_000);
+  // Wait for the sign-in FORM, not for a specific path.
+  //
+  // Pushed Authorization Requests (PAR) changed the redirect shape: the BFF
+  // now sends the browser to `/oauth/authorize?request_uri=...`, and that
+  // endpoint can serve the form IN PLACE instead of 302ing to `/sign-in`.
+  // Waiting for `/sign-in` therefore timed out on a perfectly rendered form
+  // ("Timeout waiting for URL to contain /sign-in, current: .../oauth/authorize
+  // ?request_uri=urn:ietf:params:oauth:request_uri:...").
+  //
+  // The form's own widgets are the stable signal across both shapes. The hosted
+  // Auth UI is EITHER the Flutter bundle (`flt-semantics`) OR a server-rendered
+  // HTML form, so neither tree can be waited on unconditionally - probe for
+  // whichever this deployment serves.
+  await Promise.race([
+    waitForURLContains(page, '/sign-in', 5_000).catch(() => undefined),
+    waitForFlutterText(page, 'Email', 5_000).catch(() => undefined),
+  ]);
+  // Wait for whichever auth UI is serving this deployment to be ready to type.
+  const flutterBooted = await page
+    .waitForSelector('flt-semantics', { timeout: 3_000 })
+    .then(() => true)
+    .catch(() => false);
+  if (flutterBooted) {
+    await waitForFlutterText(page, 'Email', 5_000);
+  } else {
+    // Server-rendered HTML form: wait for the email input itself.
+    await page
+      .waitForSelector('input[type="email"], input[name="email"], input', {
+        timeout: 10_000,
+      })
+      .catch(() => undefined);
+  }
   await page.waitForTimeout(500);
   // Use the same signInOnAuth8 helper that signUpViaApp uses.
   await signInOnAuth8(page, email, password);

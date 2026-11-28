@@ -17,7 +17,11 @@
     "install-browsers": "playwright install chromium",
     "lint": "tsc --noEmit",
     "test:web": "node --use-openssl-ca node_modules/@playwright/test/cli.js test --max-failures=1 tests/bank8_lifecycle.spec.ts",
-    "test:android": "node scripts/android-e2e.mjs"
+    "test:android": "node scripts/android-e2e.mjs",
+    "test:android:patrol": "E2E_ANDROID_DRIVER=patrol node scripts/android-e2e.mjs",
+    "test:android:journey": "node --use-openssl-ca node_modules/@playwright/test/cli.js test --max-failures=1 tests/android/alice_banking.spec.ts",
+    "test:android:integration": "E2E_ANDROID_DRIVER=integration node scripts/android-e2e.mjs",
+    "test:android:ciba": "node --use-openssl-ca node_modules/@playwright/test/cli.js test --max-failures=1 tests/android/alice_banking.spec.ts tests/android/ciba.spec.ts"
   },
   "devDependencies": {
     "@playwright/test": "^1.49.0",
