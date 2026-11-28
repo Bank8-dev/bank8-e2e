@@ -22,9 +22,14 @@ const DOMAIN = platformDomain();
 // Failfast: stop the entire run on the very first test failure.
 // Override with PLAYWRIGHT_MAX_FAILURES=0 (unlimited) if needed.
 const MAX_FAILURES = Number.parseInt(process.env.PLAYWRIGHT_MAX_FAILURES ?? '1', 10);
-// Headed mode: default to headed (visible browser) so failures are visible.
-// Override with PLAYWRIGHT_HEADLESS=true for CI.
-const HEADLESS = (process.env.PLAYWRIGHT_HEADLESS ?? 'false') === 'true';
+// Headless by DEFAULT: a headed Chromium takes the desktop focus and swallows
+// the developer's own keyboard/mouse input while the suite runs. Set
+// PLAYWRIGHT_HEADED=true when you actually want to watch it.
+// `PLAYWRIGHT_HEADLESS` is still honoured for older invocations.
+const HEADLESS =
+  process.env.PLAYWRIGHT_HEADLESS !== undefined
+    ? process.env.PLAYWRIGHT_HEADLESS === 'true'
+    : process.env.PLAYWRIGHT_HEADED !== 'true';
 const WORKERS = Number.parseInt(process.env.PLAYWRIGHT_WORKERS ?? '1', 10);
 
 export default defineConfig({

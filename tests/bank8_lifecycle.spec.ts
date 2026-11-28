@@ -382,13 +382,36 @@ test.describe('Bank8 Lifecycle - Admin + eBank + eTeller (bank8 apps + services 
           createClicked = true;
           break;
         } catch {
+          // A cold proxy/ledger connection makes the products page render an
+          // "upstream error: error sending request" message with NO button at
+          // all - retrying the click cannot help, the backend is not answering
+          // yet. Wait for it to warm up before re-navigating.
+          const body = await page
+            .evaluate((): string => document.body.innerText || '')
+            .catch(() => '');
+          if (/upstream error|error sending request/i.test(body)) {
+            logStep(
+              `[lifecycle] 1 step: ledger upstream was cold (attempt ${attempt + 1}/3) - waiting for it`,
+            );
+            await page.waitForTimeout(4_000);
+          }
           logStep(`[lifecycle] 1 step: Create Product not found (attempt ${attempt + 1}/3) - re-navigating via hash`);
           await page.evaluate(() => {
             history.replaceState(null, '', '#/ledger/products');
             window.dispatchEvent(new Event('hashchange'));
           });
-          await page.waitForTimeout(2000);
-          await waitForFlutterSemantics(page, 2_000);
+          // Wait for the page to render CONTENT, not just semantics nodes: a
+          // cold ledger leaves the Products view EMPTY (the admin UI's fetch has
+          // not resolved), and clicking a button that is not there yet cannot
+          // work however many times it is retried.
+          for (let settle = 0; settle < 10; settle++) {
+            await page.waitForTimeout(1_000);
+            const text = await page
+              .evaluate((): string => document.body.innerText || '')
+              .catch(() => '');
+            if (/Create Product|iBank|product/i.test(text)) break;
+          }
+          await waitForFlutterSemantics(page, 3_000);
           await page.waitForTimeout(500);
         }
       }
