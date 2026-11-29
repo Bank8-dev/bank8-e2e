@@ -326,9 +326,9 @@ republish call is accepted and the item leaves the DLQ read.
 Loan book -> open a loan -> schedule and arrears render -> Disburse -> the
 borrower's account is credited and the loan account debited -> Repayment ->
 allocation split visible. Requires a loan to exist first, and the lending admin
-pages are text cards, so create it through the API (OPS-11) in the same spec.
-This is also the better place to exercise lending origination: eTeller is a real
-client with a real delegation, which the admin API is not.
+pages are text cards, so create it through the API (LND-01 to LND-07) in the
+same spec. This is also the better place to exercise lending origination:
+eTeller is a real client with a real delegation, which the admin API is not.
 
 ### TEL-06 Collections worklist
 
@@ -467,10 +467,11 @@ validated server-side, so an illegal one must be refused.
 
 #### What payments cannot test yet
 
-OPS-07 (manual decision and approval task) stays blocked: `POST
+The manual-decision and approval-task pair stays blocked: `POST
 /v1/manual-decisions/{id}/submit` creates a task, but nothing inserts a
-`manual_decisions` row, so the queue is always empty. The task endpoints
-(`claim`/`approve`/`reject`) can be exercised once a decision can be queued.
+`manual_decisions` row, so the queue is always empty and no scenario here can
+exercise it. The task endpoints (`claim`/`approve`/`reject`) become testable
+once a decision can be queued.
 Payee and mandate authoring have no customer UI either, so PAY-22 to PAY-24 are
 console or API driven.
 
@@ -832,7 +833,7 @@ Record these in the catalogue so coverage is measured honestly.
 | **Detected AML alert (X-01)** | Producer events carry no `amount` and mostly no subject, so the monitoring branch never runs; and no `monitoring_rules` writer exists |
 | **Sanctions hit alert (CMP-02)** | The hit is read from `payload.screening_result`, which no producer sets |
 | **Risk exposure and breach (RSK-01)** | Same missing `amount`; exposures stay at zero and limits never evaluate |
-| **Manual decision approval (OPS-07)** | Nothing inserts a `manual_decisions` row, so the queue is always empty and the task is never created |
+| **Manual decision approval** | Nothing inserts a `manual_decisions` row, so the queue is always empty and the task is never created (the PAY series has no decision scenario for this reason) |
 | **Accounting, lending, branch admin pages** | All six of those services return `text_card` widgets with no data tables or actions; drive the HTTP API instead |
 | **Filing run from a case** | The only run-creating route is the Flow-proxy-back internal step; `suspicious:detected` is the only trigger, and it needs X-01 |
 
