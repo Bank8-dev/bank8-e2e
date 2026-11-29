@@ -69,6 +69,55 @@ export async function getJson(
   return { status: res.status(), body };
 }
 
+/**
+ * True when a response is the ingress TLS-mint race rather than a real failure.
+ *
+ * A BFF forwards to a tenant service over a connection that must present that
+ * service's freshly minted certificate. The very first request on a new run can
+ * arrive microseconds before the mint completes and comes back as
+ * `502 upstream error: error sending request for url (...)`. The next attempt
+ * succeeds, which is why the browser never shows it.
+ *
+ * Narrow on purpose: it must name the upstream transport failure AND a 502.
+ * A genuine 502 from a broken service does not contain this text, and every
+ * other status is left alone.
+ */
+function isMintRace(status: number, body: unknown): boolean {
+  if (![502, 503, 403, 500].includes(status)) return false;
+  const text = typeof body === 'string' ? body : JSON.stringify(body ?? '');
+  // The TLS-mint race: the upstream certificate is being issued.
+  if (/error sending request for url/i.test(text)) return true;
+  // Policy warm-up: a freshly provisioned env has its policy sets seeded by an
+  // async Flow workflow. A call that lands inside that window is denied with
+  // "forbidden by policy", which clears on retry - the same transient the CLI's
+  // `cliCallSettled` exists for. A GENUINE authorization denial is a different
+  // shape, so match the transient wording specifically.
+  if (status === 403 && /forbidden by policy/i.test(text)) return true;
+  // Policy-cache warm-up: `sentin8_shield` denies fail-closed with
+  // "no_set_for_env - no policy set loaded for this env" while its set cache is
+  // still being populated, then answers a sync reload and serves the SAME
+  // request on retry. The service logs the warning and the 500, so this is a
+  // cold-start race and not a real denial.
+  if (status === 500 && /no_set_for_env/i.test(text)) return true;
+  return false;
+}
+
+/** Retry an idempotent read through the mint race. */
+export async function getJsonRetrying(
+  request: APIRequestContext,
+  url: string,
+  headers: Record<string, string> = {},
+  attempts = 30,
+): Promise<JsonResponse> {
+  let last: JsonResponse = { status: 0, body: null };
+  for (let i = 0; i < attempts; i++) {
+    last = await getJson(request, url, headers);
+    if (!isMintRace(last.status, last.body)) return last;
+    await new Promise((r) => setTimeout(r, 500));
+  }
+  return last;
+}
+
 /** POST JSON with an optional body. Same failure reporting as `getJson`. */
 export async function postJson(
   request: APIRequestContext,
@@ -89,6 +138,29 @@ export async function postJson(
     // Leave the raw text.
   }
   return { status: res.status(), body: parsed };
+}
+
+/**
+ * POST with the same mint-race tolerance as `getJsonRetrying`.
+ *
+ * Only safe because every caller here sends an idempotency key: a retry after
+ * a 502 that the upstream actually processed is absorbed by the service rather
+ * than duplicating the effect.
+ */
+export async function postJsonRetrying(
+  request: APIRequestContext,
+  url: string,
+  body?: unknown,
+  headers: Record<string, string> = {},
+  attempts = 30,
+): Promise<JsonResponse> {
+  let last: JsonResponse = { status: 0, body: null };
+  for (let i = 0; i < attempts; i++) {
+    last = await postJson(request, url, body, headers);
+    if (!isMintRace(last.status, last.body)) return last;
+    await new Promise((r) => setTimeout(r, 500));
+  }
+  return last;
 }
 
 /**

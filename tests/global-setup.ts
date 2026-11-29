@@ -96,25 +96,51 @@ export async function globalSetup(): Promise<void> {
 
   // Settled variant: org create → env create can still race the last
   // provisioning step; retry transient denies instead of failing.
-  const staffEnv = await cliDoSettled('sys', 'env', 'create', {
-    org_id: ibankOrgId,
-    display_name: 'Staff',
-    name: 'staff',
-    slug: 'staff',
-    env_type: 'staging',
-  });
-  assertCliOk(staffEnv, 'globalSetup: create iBank staff env');
-  const ibankStaffEnvId = (staffEnv.json as { id: string }).id;
+  /** Find-or-create an env by slug, tolerating an already-provisioned run. */
+  async function ensureEnv(
+    orgId: string,
+    fields: { display_name: string; name: string; slug: string; env_type: string },
+    label: string,
+  ): Promise<string> {
+    const created = await cliDoSettled('sys', 'env', 'create', { org_id: orgId, ...fields });
+    if (created.exitCode === 0) {
+      return (created.json as { id: string }).id;
+    }
+    const detail = `${created.stderr}${created.stdout}`;
+    if (/409|already exists|conflict/i.test(detail)) {
+      // The run id is shared across processes (see RUN_ID), so a re-run of a
+      // partially provisioned run legitimately hits this. Reuse the env rather
+      // than aborting and leaving a stale meta file behind.
+      // The platform's list/create convention: `/v1/o` for orgs, `/v1/e` for
+      // envs (`/v1/env?...` was never a route - it 404s, and the 404 was being
+      // read as "env missing" instead of "wrong path").
+      const listed = await cliCall('sys', 'GET', `/v1/e?org_id=${orgId}`);
+      const root = listed.json as { items?: Array<{ id: string; slug: string }> } | Array<{ id: string; slug: string }>;
+      const rows = Array.isArray(root) ? root : (root?.items ?? []);
+      const hit = rows.find((e) => e.slug === fields.slug);
+      if (!hit) {
+        throw new Error(
+          `globalSetup: ${label} reported a conflict but is not in the env list - cannot continue`,
+        );
+      }
+      logStep(`[globalSetup] ${label} already exists - reusing ${hit.id}`);
+      return hit.id;
+    }
+    assertCliOk(created, `globalSetup: create ${label}`);
+    return (created.json as { id: string }).id;
+  }
 
-  const prodEnv = await cliDoSettled('sys', 'env', 'create', {
-    org_id: ibankOrgId,
-    display_name: bill.envName!,
-    name: bill.envSlug!,
-    slug: bill.envSlug!,
-    env_type: 'production',
-  });
-  assertCliOk(prodEnv, 'globalSetup: create iBank prod env');
-  const ibankEnvId = (prodEnv.json as { id: string }).id;
+  const ibankStaffEnvId = await ensureEnv(
+    ibankOrgId,
+    { display_name: 'Staff', name: 'staff', slug: 'staff', env_type: 'staging' },
+    'iBank staff env',
+  );
+
+  const ibankEnvId = await ensureEnv(
+    ibankOrgId,
+    { display_name: bill.envName!, name: bill.envSlug!, slug: bill.envSlug!, env_type: 'production' },
+    'iBank prod env',
+  );
 
   // CLI-verify org + env (read-your-writes). Settled variant: the env
   // verify can race the env's own Flow provisioning (env:admin role).
@@ -192,7 +218,16 @@ export async function globalSetup(): Promise<void> {
   // reporting/risk/compliance are the regulatory suite - enabling them
   // seeds jurisdiction obligations + policy templates through each
   // service's env-init consumer (bank8:reporting:envinit etc.).
-  for (const svc of ['ledger', 'payments', 'fdx', 'reporting', 'risk', 'compliance']) {
+  //
+  // accounting/lending/branch are the capability-expansion services. They
+  // must be enabled here or the scenarios that drive them cannot run at
+  // all, and the admin console renders their pages without data. Their
+  // env-init consumers seed the chart of accounts, loan products, and the
+  // office/denomination catalogue respectively.
+  for (const svc of [
+    'ledger', 'payments', 'fdx', 'reporting', 'risk', 'compliance',
+    'accounting', 'lending', 'branch',
+  ]) {
     assertCliOk(
       await cliCall('sys', 'PUT', `/v1/env/${ibankEnvId}/services`, { service: svc, enabled: true, config: {} }),
       `globalSetup: enable ${svc} on iBank prod env`,
@@ -225,7 +260,21 @@ export async function globalSetup(): Promise<void> {
     const body: Record<string, unknown> = { listing_id: listingId(slug), instance_name: name };
     if (authUrl) body.auth_url = authUrl;
     const resp = await cliCall('app', 'POST', '/v1/app/setup', body, envId);
-    assertCliOk(resp, `globalSetup: install ${slug}`);
+    // IDEMPOTENT: re-running the same run id hits "instance already exists",
+    // which the app service reports as 409 OR as a 500 wrapping the unique
+    // violation. Both mean "already installed", and the auth-mode lookup below
+    // resolves the existing instance - so only a genuinely different failure
+    // should abort.
+    if (resp.exitCode !== 0) {
+      const detail = `${resp.stderr}${resp.stdout}`;
+      const alreadyInstalled =
+        /40[9]|already exists|duplicate key|unique constraint/i.test(detail);
+      if (!alreadyInstalled) {
+        assertCliOk(resp, `globalSetup: install ${slug}`);
+      } else {
+        logStep(`[globalSetup] ${slug} already installed (same run window) - reusing`);
+      }
+    }
     // Resolve the instance id via Sys's auth-mode API (the same lookup the
     // BFF's F-A gate uses) - the F-A strict gate checks membership of the
     // setup-provisioned `sentin8:app:{instance_id}` group in the token's
@@ -254,17 +303,46 @@ export async function globalSetup(): Promise<void> {
   // ── 5. Staff users (Ben org-admin, Bob teller) ──────────────────────
   // Staff users live in the org-scoped (staff) Auth env. Created via the
   // auth admin API (requires --env=<staff env>).
-  const benUser = await cliCall('auth', 'POST', '/v1/admin/users', {
-    email: ben.email, first_name: ben.firstName, last_name: ben.lastName,
-    password: ben.password!, group_ids: [],
-  }, ibankStaffEnvId);
-  assertCliOk(benUser, 'globalSetup: create Ben (staff user)');
+  //
+  // IDEMPOTENT: `RUN_ID` is `Date.now().slice(-8)`, so two runs inside the
+  // same ~100 s window derive the SAME org AND the same persona emails. A
+  // retry of a failed run then hits "email already registered" (409) here and
+  // would abort setup BEFORE writing test-meta.json - leaving the previous
+  // (now wrong) meta file in place, so every later spec signs in against a
+  // stale org. Treat 409 as success and resolve the existing user instead.
+  async function ensureStaffUser(
+    persona: typeof ben,
+    label: string,
+  ): Promise<{ id: string }> {
+    const created = await cliCall('auth', 'POST', '/v1/admin/users', {
+      email: persona.email, first_name: persona.firstName, last_name: persona.lastName,
+      password: persona.password!, group_ids: [],
+    }, ibankStaffEnvId);
+    if (created.exitCode === 0) {
+      return created.json as { id: string };
+    }
+    const detail = `${created.stderr}${created.stdout}`;
+    if (/409|already/i.test(detail)) {
+      // Same run window: the user exists. Resolve it by email so group
+      // membership below still runs (it is what grants app access).
+      const list = await cliCall('auth', 'GET', '/v1/admin/users?limit=200', undefined, ibankStaffEnvId);
+      const root = list.json as { users?: Array<{ id: string; email: string }> } | Array<{ id: string; email: string }>;
+      const users = Array.isArray(root) ? root : (root?.users ?? []);
+      const hit = users.find((u) => u.email === persona.email);
+      if (!hit) {
+        throw new Error(
+          `globalSetup: ${label} reported a conflict but is not in the user list - cannot continue`,
+        );
+      }
+      logStep(`[globalSetup] ${label} already exists (same run window) - reusing`);
+      return { id: hit.id };
+    }
+    assertCliOk(created, `globalSetup: create ${label}`);
+    return created.json as { id: string };
+  }
 
-  const bobUser = await cliCall('auth', 'POST', '/v1/admin/users', {
-    email: bob.email, first_name: bob.firstName, last_name: bob.lastName,
-    password: bob.password!, group_ids: [],
-  }, ibankStaffEnvId);
-  assertCliOk(bobUser, 'globalSetup: create Bob (staff user)');
+  const benUser = await ensureStaffUser(ben, 'Ben (staff user)');
+  const bobUser = await ensureStaffUser(bob, 'Bob (staff user)');
 
   /** Find-or-create an auth group in the staff env, then add the member. */
   async function ensureGroupMember(groupName: string, userId: string, label: string): Promise<void> {
@@ -296,7 +374,7 @@ export async function globalSetup(): Promise<void> {
   // (principles §6.0b): the `sentin8:app:` prefix replaced the legacy bare
   // `app:` form; the legacy org-scoped `org:admins` group is gone -
   // env-scoped admin authorization rides the sys-seeded `sentin8:env:admins`.
-  await ensureGroupMember('sentin8:env:admins', (benUser.json as { id: string }).id, 'Ben → sentin8:env:admins');
+  await ensureGroupMember('sentin8:env:admins', benUser.id, 'Ben → sentin8:env:admins');
   // Ben/Bob → the INSTANCE groups provisioned by app setup
   // (`sentin8:app:{instance_id}`, staff auth env). The F-A strict gate
   // checks THESE names, and their setup-attached role carries the
@@ -306,14 +384,14 @@ export async function globalSetup(): Promise<void> {
   const adminInstanceGroup = instanceIds.get('bank8-admin');
   const tellerInstanceGroup = instanceIds.get('bank8-eteller');
   if (adminInstanceGroup) {
-    await ensureGroupMember(`sentin8:app:${adminInstanceGroup}`, (benUser.json as { id: string }).id, 'Ben → sentin8:app:{admin instance}');
+    await ensureGroupMember(`sentin8:app:${adminInstanceGroup}`, benUser.id, 'Ben → sentin8:app:{admin instance}');
   } else {
-    await ensureGroupMember('sentin8:app:bank8_admin', (benUser.json as { id: string }).id, 'Ben → sentin8:app:bank8_admin (legacy fallback)');
+    await ensureGroupMember('sentin8:app:bank8_admin', benUser.id, 'Ben → sentin8:app:bank8_admin (legacy fallback)');
   }
   if (tellerInstanceGroup) {
-    await ensureGroupMember(`sentin8:app:${tellerInstanceGroup}`, (bobUser.json as { id: string }).id, 'Bob → sentin8:app:{teller instance}');
+    await ensureGroupMember(`sentin8:app:${tellerInstanceGroup}`, bobUser.id, 'Bob → sentin8:app:{teller instance}');
   } else {
-    await ensureGroupMember('sentin8:app:e_teller', (bobUser.json as { id: string }).id, 'Bob → sentin8:app:e_teller (legacy fallback)');
+    await ensureGroupMember('sentin8:app:e_teller', bobUser.id, 'Bob → sentin8:app:e_teller (legacy fallback)');
   }
 
   // ── Write meta for test files ───────────────────────────────────────

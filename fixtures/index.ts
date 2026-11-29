@@ -28,6 +28,7 @@ export * from './tenant.js';
 export * from './api.js';
 export * from './seed.js';
 export * from './delegation.js';
+export * from './sign-in.js';
 export { StrictPage } from './strictpage.js';
 export type { StrictOptions, BadResponse } from './strictpage.js';
 export { APIClient } from './apiclient.js';

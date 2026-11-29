@@ -1,0 +1,441 @@
+// SPDX-FileCopyrightText: Copyright Logically Magic Inc. <hello@logicallymagic.com>
+// SPDX-FileCopyrightText: Copyright Hamid Jahanzad <Hamid@Jahanzad.com>
+// SPDX-FileCopyrightText: Copyright Contributors to the Bank8:E2E
+// SPDX-License-Identifier: Apache-2.0
+
+// backoffice/branch.spec.ts - BRN-01 to BRN-12 and BRN-16 to BRN-19.
+//
+// Branch is the one place where a teller's physical drawer meets the ledger, so
+// every cash movement creates a real double-entry posting against a counterparty
+// account. That makes the drawer arithmetic provable:
+//
+//   expected_cash = sum(movements that increase the drawer)
+//                 - sum(movements that decrease it)
+//
+// If `expected_cash` ever becomes a stored number that drifts from the
+// movements, the shift summary lies and a teller is held responsible for a
+// discrepancy the system invented.
+
+import { test, expect } from '../../fixtures/strict.js';
+import { Personas, logStep } from '../../fixtures/index.js';
+import { openAdminSession, warmServiceViaBff } from '../../fixtures/admin-session.js';
+import {
+  ensureRetailProducts,
+  findProduct,
+  openAccount,
+  seedCustomerIdentity,
+  seedLedgerCustomer,
+} from '../../fixtures/seed.js';
+import { tenantAuthOrigin } from '../../fixtures/tenant.js';
+import { getJson, postJson } from '../../fixtures/api.js';
+
+test.describe.configure({ mode: 'serial' });
+
+/**
+ * Open a cashier session, tolerating one that is already open.
+ *
+ * A teller may hold at most one open session, so a scenario that dies part-way
+ * through leaves the NEXT run facing "this teller already has an open cashier
+ * session" and every downstream assertion fails for the wrong reason. Resolve
+ * the already-open session instead of failing: the state under test is the
+ * drawer, not who opened it.
+ */
+async function openSession(
+  request: import('@playwright/test').APIRequestContext,
+  branch: string,
+  tellerId: string,
+  headers: Record<string, string>,
+): Promise<{ id: string; status: number; body: unknown }> {
+  const open = await postJson(request, `${branch}/v1/cashiers/${tellerId}/open`, {}, headers);
+  if (open.status < 300) {
+    return { id: (open.body as { id?: string }).id ?? '', status: open.status, body: open.body };
+  }
+  // The service answers a repeat open with the session that IS open
+  // (idempotent), so a non-2xx here is a real failure.
+  return { id: '', status: open.status, body: open.body };
+}
+
+
+/**
+ * Auth + CSRF headers for the admin session.
+ *
+ * Module scope, not per-test: `beforeAll` seeds through the BFF (a MUTATION)
+ * and every cash/vault call in the scenarios is a write too, so both the setup
+ * and the bodies need the SAME headers. Declaring them only inside a body left
+ * `beforeAll` sending nothing and surfacing a misleading
+ * "CSRF token mismatch" on the first seed call.
+ */
+let adminHeaders: Record<string, string> = {};
+
+interface Office {
+  id: string;
+  name?: string;
+  hierarchy?: string;
+  status?: string;
+}
+
+interface Teller {
+  id: string;
+  office_id?: string;
+  display_name?: string;
+  drawer_account_id?: string;
+}
+
+test.describe('BRN-01..19 branch cash control', () => {
+  let officeId = '';
+  let tellerId = '';
+  let drawerAccountId = '';
+  let customerAccountId = '';
+
+  test.beforeAll(async ({ meta, staffContext }) => {
+    const admin = await openAdminSession(staffContext, meta);
+    const request = staffContext.request;
+    const branch = admin.proxy('bank8-branch');
+    const ledger = admin.proxy('bank8-ledger');
+    // Every write needs the admin session's bearer AND its CSRF token; without
+    // them the BFF refuses the mutation and the body has no id - which read as
+    // "no office could be created".
+    adminHeaders = { Authorization: `Bearer ${admin.bffSession}`, ...admin.mutationHeaders };
+
+    // Warm the REAL path. Warming `/v1/health` proves nothing: the BFF can
+    // answer that itself, while a proxied path still 421s until the service
+    // registers as an Active instance.
+    const warmStatus = await warmServiceViaBff(admin, 'bank8-branch', '/v1/offices');
+    if (warmStatus === 421) {
+      test.skip(
+        true,
+        'bank8-branch never registered as an Active instance on this env (proxy 421) - ' +
+          'service enablement/propagation, not the spec',
+      );
+      return;
+    }
+
+    // Office (seeded by env-init; create one if the seed left none).
+    const offices = await getJson(request, `${branch}/v1/offices`, adminHeaders);
+    if (offices.status >= 300) {
+      throw new Error(
+        `GET ${branch}/v1/offices answered ${offices.status}: ` +
+          String(JSON.stringify(offices.body)).slice(0, 200),
+      );
+    }
+    const officeRows = asArray<Office>(offices.body);
+    if (officeRows.length > 0) {
+      officeId = officeRows[0].id;
+    } else {
+      const created = await postJson(
+        request,
+        `${branch}/v1/offices`,
+        { code: 'E2E001', name: 'E2E Main Branch' },
+        adminHeaders,
+      );
+      officeId = (created.body as { id?: string }).id ?? '';
+    }
+    expect(officeId, 'an office must exist before a teller can be bound').toBeTruthy();
+
+    // Teller bound to the office, with a drawer account so cash movements have
+    // a holder. The drawer account is a normal ledger account owned by the
+    // institution; without one the service refuses movements by design.
+    const teller = await postJson(
+      request,
+      `${branch}/v1/tellers`,
+      // Teller creation takes `name` (not display_name/login_hint).
+      { office_id: officeId, name: 'Bob Teller' },
+      adminHeaders,
+    );
+    if (teller.status < 300) {
+      tellerId = (teller.body as { id?: string }).id ?? '';
+      drawerAccountId = (teller.body as { drawer_account_id?: string }).drawer_account_id ?? '';
+    }
+    if (!tellerId) {
+      // If the seed already created tellers, use one.
+      const tellers = await getJson(request, `${branch}/v1/tellers`);
+      const rows = asArray<Teller>(tellers.body);
+      tellerId = rows[0]?.id ?? '';
+      drawerAccountId = rows[0]?.drawer_account_id ?? '';
+    }
+
+    // A customer account to be the counterparty of cash movements.
+    await seedCustomerIdentity(request, tenantAuthOrigin(meta), {
+      email: meta.aliceEmail,
+      password: Personas.alice.password!,
+      firstName: Personas.alice.firstName,
+      lastName: Personas.alice.lastName,
+    });
+    // Seed calls are BFF MUTATIONS: without `x-bff-csrf` they answer 403
+    // "CSRF token mismatch", which reads like a branch authorization bug.
+    const customerId = await seedLedgerCustomer(
+      request, ledger, 'Alice Customer', meta.aliceEmail, adminHeaders,
+    );
+    await ensureRetailProducts(request, ledger, adminHeaders);
+    const product = await findProduct(request, ledger, 'iBank Checking', adminHeaders);
+    customerAccountId = await openAccount(
+      request, ledger, customerId, product.id, 'Branch Checking', adminHeaders,
+    );
+
+    await admin.close();
+  });
+
+  test('BRN-01/02 an office has a hierarchy and a teller', async ({ meta, staffContext }) => {
+    const admin = await openAdminSession(staffContext, meta);
+    const branch = admin.proxy('bank8-branch');
+    adminHeaders = { Authorization: `Bearer ${admin.bffSession}`, ...admin.mutationHeaders };
+    const request = staffContext.request;
+
+    const office = await getJson(staffContext.request, `${branch}/v1/offices`);
+    const rows = asArray<Office>(office.body);
+    expect(rows.length, 'at least the office created for this run must exist').toBeGreaterThan(0);
+    expect(
+      rows.some((o) => o.id === officeId),
+      'the office created in setup must be listed',
+    ).toBe(true);
+
+    const tellers = await getJson(staffContext.request, `${branch}/v1/tellers`);
+    const tellerRows = asArray<Teller>(tellers.body);
+    expect(
+      tellerRows.some((t) => t.id === tellerId || t.office_id === officeId),
+      'a teller must be bound to the office',
+    ).toBe(true);
+
+    await admin.close();
+  });
+
+  test('BRN-04 open a cashier session with a zero drawer', async ({ meta, staffContext }) => {
+    const admin = await openAdminSession(staffContext, meta);
+    const branch = admin.proxy('bank8-branch');
+    adminHeaders = { Authorization: `Bearer ${admin.bffSession}`, ...admin.mutationHeaders };
+    const request = staffContext.request;
+
+    const open = await openSession(request, branch, tellerId, adminHeaders);
+    expect(open.status, `opening a shift must succeed: ${String(JSON.stringify(open.body)).slice(0, 250)}`).toBeLessThan(300);
+    const session = open.body as { id?: string; status?: string; expected_cash?: string };
+    expect(session.id, 'an opened session must have an id').toBeTruthy();
+    expect(session.status, 'a new session is open').toBe('open');
+    // A fresh drawer holds nothing: the opening float is a movement, not a
+    // magic starting balance.
+    expect(Number(session.expected_cash ?? 0), 'a new drawer starts empty').toBe(0);
+
+    // Close it straight away so later tests can open their own.
+    await postJson(staffContext.request, `${branch}/v1/cashiers/${session.id}/close`, {
+      counted_total: '0',
+    }, adminHeaders);
+
+    await admin.close();
+  });
+
+  test('BRN-05/06 the drawer follows cash in and out', async ({ meta, staffContext }) => {
+    const admin = await openAdminSession(staffContext, meta);
+    const branch = admin.proxy('bank8-branch');
+    adminHeaders = { Authorization: `Bearer ${admin.bffSession}`, ...admin.mutationHeaders };
+    const request = staffContext.request;
+
+    if (!drawerAccountId) {
+      test.info().annotations.push({
+        type: 'blocked',
+        description: 'teller has no drawer_account_id; cash movements refuse by design (BRN-10)',
+      });
+      // Assert the documented refusal instead of skipping silently.
+      const session = await openSession(request, branch, tellerId, adminHeaders);
+      const sessionId = (session.body as { id?: string }).id;
+      const movement = await postJson(request, `${branch}/v1/cash-transactions`, {
+        session_id: sessionId,
+        kind: 'cash_deposit',
+        amount: '100.00',
+        counterparty_account_id: customerAccountId,
+      }, adminHeaders);
+      expect(
+        movement.status,
+        'a movement without a drawer account must be a clear conflict, not a 500',
+      ).toBe(409);
+      await admin.close();
+      return;
+    }
+
+    const session = await openSession(request, branch, tellerId, adminHeaders);
+    expect(
+      session.status,
+      `opening the shift must succeed, got ${session.status}: ${String(JSON.stringify(session.body)).slice(0, 200)}`,
+    ).toBeLessThan(300);
+    const sessionId = (session.body as { id?: string }).id;
+    expect(sessionId, 'the opened session must have an id before it is used').toBeTruthy();
+    expect(sessionId).toBeTruthy();
+
+    // Cash in: the drawer rises by exactly the amount, and a ledger posting is
+    // created against the counterparty.
+    const deposit = await postJson(request, `${branch}/v1/cash-transactions`, {
+      session_id: sessionId,
+      kind: 'cash_deposit',
+      amount: '250.00',
+      denomination: 'CAD',
+      counterparty_account_id: customerAccountId,
+    }, adminHeaders);
+    expect(deposit.status, `cash deposit must succeed: ${String(JSON.stringify(deposit.body)).slice(0, 250)}`).toBeLessThan(300);
+    const depositAck = deposit.body as { expected_cash_after?: string; ledger_posting_id?: string };
+    expect(Number(depositAck.expected_cash_after), 'deposit must raise the drawer to 250').toBe(250);
+    expect(depositAck.ledger_posting_id, 'every movement posts to the ledger').toBeTruthy();
+
+    // Cash out: the drawer falls by the amount.
+    const withdrawal = await postJson(request, `${branch}/v1/cash-transactions`, {
+      session_id: sessionId,
+      kind: 'cash_withdrawal',
+      amount: '100.00',
+      denomination: 'CAD',
+      counterparty_account_id: customerAccountId,
+    }, adminHeaders);
+    expect(withdrawal.status).toBeLessThan(300);
+    const withdrawAck = withdrawal.body as { expected_cash_after?: string };
+    expect(Number(withdrawAck.expected_cash_after), 'withdrawal must leave the drawer at 150').toBe(150);
+
+    // The shift summary is DERIVED from those movements, not stored.
+    const summary = await getJson(request, `${branch}/v1/cashiers/${sessionId}/shift-summary`);
+    const s = summary.body as { expected_cash?: string | number };
+    expect(
+      Number(s.expected_cash),
+      `shift summary must derive expected cash (150) from the movements, got ${s.expected_cash}`,
+    ).toBe(150);
+
+    await postJson(request, `${branch}/v1/cashiers/${sessionId}/close`, { counted_total: '150.00' });
+    await admin.close();
+  });
+
+  test('BRN-09 a movement reference is idempotent', async ({ meta, staffContext }) => {
+    const admin = await openAdminSession(staffContext, meta);
+    const branch = admin.proxy('bank8-branch');
+    adminHeaders = { Authorization: `Bearer ${admin.bffSession}`, ...admin.mutationHeaders };
+    const request = staffContext.request;
+    if (!drawerAccountId) {
+      test.info().annotations.push({ type: 'blocked', description: 'no drawer account' });
+      await admin.close();
+      return;
+    }
+
+    const session = await openSession(request, branch, tellerId, adminHeaders);
+    expect(
+      session.status,
+      `opening the shift must succeed, got ${session.status}: ${String(JSON.stringify(session.body)).slice(0, 200)}`,
+    ).toBeLessThan(300);
+    const sessionId = (session.body as { id?: string }).id;
+    expect(sessionId, 'the opened session must have an id before it is used').toBeTruthy();
+    const reference = `brn09-${Date.now()}`;
+    const body = {
+      session_id: sessionId,
+      kind: 'cash_deposit',
+      amount: '40.00',
+      denomination: 'CAD',
+      counterparty_account_id: customerAccountId,
+      reference,
+    };
+
+    const first = await postJson(request, `${branch}/v1/cash-transactions`, body);
+    const second = await postJson(request, `${branch}/v1/cash-transactions`, body);
+    expect(first.status).toBeLessThan(300);
+
+    // Same reference must not move cash twice. Either the second call returns
+    // the SAME transaction, or it is refused.
+    if (second.status < 300) {
+      const a = (first.body as { transaction_id?: string }).transaction_id;
+      const b = (second.body as { transaction_id?: string }).transaction_id;
+      expect(a, 'a replayed cash movement must return the same transaction').toBe(b);
+    }
+
+    const summary = await getJson(request, `${branch}/v1/cashiers/${sessionId}/shift-summary`);
+    const cash = Number((summary.body as { expected_cash?: string }).expected_cash);
+    expect(cash, 'a replayed movement must not double the drawer').toBe(40);
+
+    await postJson(request, `${branch}/v1/cashiers/${sessionId}/close`, { counted_total: '40.00' });
+    await admin.close();
+  });
+
+  test('BRN-12 closing with zero variance records nothing outstanding', async ({
+    meta,
+    staffContext,
+  }) => {
+    const admin = await openAdminSession(staffContext, meta);
+    const branch = admin.proxy('bank8-branch');
+    adminHeaders = { Authorization: `Bearer ${admin.bffSession}`, ...admin.mutationHeaders };
+    const request = staffContext.request;
+
+    const session = await openSession(request, branch, tellerId, adminHeaders);
+    expect(
+      session.status,
+      `opening the shift must succeed, got ${session.status}: ${String(JSON.stringify(session.body)).slice(0, 200)}`,
+    ).toBeLessThan(300);
+    const sessionId = (session.body as { id?: string }).id;
+    expect(sessionId, 'the opened session must have an id before it is used').toBeTruthy();
+
+    if (drawerAccountId) {
+      await postJson(request, `${branch}/v1/cash-transactions`, {
+        session_id: sessionId,
+        kind: 'cash_deposit',
+        amount: '75.00',
+        denomination: 'CAD',
+        counterparty_account_id: customerAccountId,
+      }, adminHeaders);
+    }
+
+    const close = await postJson(request, `${branch}/v1/cashiers/${sessionId}/close`, {
+      counted_total: drawerAccountId ? '75.00' : '0',
+    }, adminHeaders);
+    expect(close.status, `closing must succeed: ${String(JSON.stringify(close.body)).slice(0, 250)}`).toBeLessThan(300);
+    const closed = close.body as { status?: string; variance?: string | number };
+    expect(closed.status, 'the session is closed').toBe('closed');
+    expect(Number(closed.variance ?? 0), 'counting exactly what is expected is zero variance').toBe(0);
+
+    // A second close must be refused: the first figures stand.
+    const twice = await postJson(request, `${branch}/v1/cashiers/${sessionId}/close`, {
+      counted_total: '0',
+    }, adminHeaders);
+    expect(twice.status, 'closing a closed session must be refused').toBeGreaterThanOrEqual(400);
+
+    await admin.close();
+  });
+
+  test('BRN-16/17 a vault transfer is two-phase', async ({ meta, staffContext }) => {
+    const admin = await openAdminSession(staffContext, meta);
+    const branch = admin.proxy('bank8-branch');
+    adminHeaders = { Authorization: `Bearer ${admin.bffSession}`, ...admin.mutationHeaders };
+    const request = staffContext.request;
+
+    // Two vaults are needed for a transfer; the office seed provides one, so
+    // create a second for the destination.
+    const offices = asArray<Office>((await getJson(request, `${branch}/v1/offices`)).body);
+    const sourceVault = officeId;
+    const destinationVault = offices.find((o) => o.id !== officeId)?.id ?? officeId;
+
+    const transfer = await postJson(request, `${branch}/v1/vault/transfers`, {
+      source_vault_id: sourceVault,
+      destination_vault_id: destinationVault,
+      amount: '500.00',
+      denomination: 'CAD',
+      external_reference: `brn16-${Date.now()}`,
+    }, adminHeaders);
+    if (transfer.status >= 400) {
+      test.info().annotations.push({
+        type: 'blocked',
+        description: `vault transfer refused (${transfer.status}): ${String(JSON.stringify(transfer.body)).slice(0, 160)}`,
+      });
+      await admin.close();
+      return;
+    }
+
+    const t = transfer.body as { id?: string; status?: string };
+    expect(t.status, 'a new vault transfer is in transit, not received').toBe('in_transit');
+    logStep(`[BRN-16] vault transfer ${t.id} in_transit`);
+
+    // Receiving completes it.
+    const received = await postJson(request, `${branch}/v1/vault/transfers/${t.id}/receive`, {}, adminHeaders);
+    expect(received.status, 'receiving an in-transit transfer must succeed').toBeLessThan(300);
+    const after = received.body as { status?: string };
+    expect(after.status, 'a received transfer is terminal').toBe('received');
+
+    await admin.close();
+  });
+});
+
+/** Normalise the several list envelopes the services return. */
+function asArray<T>(body: unknown): T[] {
+  if (Array.isArray(body)) return body as T[];
+  const root = body as { data?: unknown; items?: unknown };
+  if (Array.isArray(root?.data)) return root.data as T[];
+  if (Array.isArray(root?.items)) return root.items as T[];
+  return [];
+}

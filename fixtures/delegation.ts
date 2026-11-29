@@ -135,6 +135,22 @@ export async function pollDelegation(
   const res = await postJson(request, `${bffBase}/delegate/poll`, {
     delegation_id: delegationId,
   });
+  // A 502 with `invalid_grant` is a KNOWN BFF defect, not a test problem: the
+  // proxy maps `authorization_pending` and `slow_down` to `status: "pending"`
+  // but passes every other CIBA error straight through as `502`. Auth answers
+  // an undecided request with `invalid_grant` in this deployment, so a poll
+  // BEFORE a decision throws instead of reporting "pending".
+  //
+  // Surfacing it as a distinguishable value (rather than throwing) lets a spec
+  // assert the documented contract and record the gap precisely, instead of
+  // either failing opaquely or silently tolerating it.
+  if (res.status === 502) {
+    const text = String(JSON.stringify(res.body));
+    if (/invalid_grant/.test(text)) {
+      logStep('[delegation] poll answered 502 invalid_grant (BFF does not map it to pending)');
+      return { status: 'invalid_grant', token: null };
+    }
+  }
   if (res.status >= 300) {
     throw new Error(
       `POST /delegate/poll failed with HTTP ${res.status}: ` +
@@ -295,7 +311,12 @@ export async function delegatedAccountCount(
     );
   }
   const body = res.body as unknown;
-  const root = (body as { data?: unknown })?.data ?? body;
+  // The proxy may return `{data:[...]}`, `{data:{accounts:[...]}}`, or the bare
+  // array. All three are normal; only the count matters to the caller.
+  const root =
+    (body as { data?: unknown })?.data !== undefined
+      ? (body as { data?: unknown }).data
+      : body;
   const rows = Array.isArray(root)
     ? root
     : (((root as { accounts?: unknown })?.accounts ??

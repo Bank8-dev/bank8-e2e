@@ -94,6 +94,14 @@ function planeEnv(): Record<string, string> {
     SENTIN8_TLS_CIPHER_PROFILE: process.env.SENTIN8_TLS_CIPHER_PROFILE ?? '',
     SENTIN8_TLS_CLIENT_AUTH: process.env.SENTIN8_TLS_CLIENT_AUTH ?? '',
     SENTIN8_MTLS_CLIENT_AUTH: process.env.SENTIN8_MTLS_CLIENT_AUTH ?? '',
+    // The platform registry (`sys.cli_commands`) lives in the PLATFORM
+    // database. A caller that exports a vertical DSN (any `cargo build` in a
+    // bank8 service needs one for the compile-time SQLx macros) leaks it into
+    // the CLI via the `process.env` spread in `runCli`, and `do <group> ...`
+    // then answers "No command '...' found" because it queries the vertical
+    // database. Pin the platform DSN explicitly: same value the tree-root
+    // `.env` sets, so an operator export cannot redirect it.
+    DATABASE_URL: 'postgres://sentin8@localhost:5432/sentin8',
   };
   for (const [key, value] of Object.entries(derived)) {
     // Empty-string fallback: an unset posture var must NOT leak into the

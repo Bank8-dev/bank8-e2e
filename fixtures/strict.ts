@@ -20,6 +20,7 @@ import { test as base, expect, type BrowserContext, type Page } from '@playwrigh
 
 import { StrictPage, type StrictOptions } from './strictpage.js';
 import { loadTenantMeta, type TenantMeta } from './tenant.js';
+import { ensureTenantWarm } from './warmup.js';
 import { logStep } from './log.js';
 
 /**
@@ -66,11 +67,27 @@ export type BankFixtures = {
   staffContext: BrowserContext;
   /** A browser context for the CUSTOMER persona (eBank, Auth). */
   customerContext: BrowserContext;
+  /**
+   * A SECOND customer context.
+   *
+   * Two customers must never share a browser context: cookies (`__session`,
+   * `bff-session`) are per-context, so the second persona would silently
+   * inherit the first one's session - signing in as Carol on Alice's context
+   * just shows Alice's dashboard. Any two-customer scenario (wrong approver,
+   * delegation isolation) needs this.
+   */
+  customer2Context: BrowserContext;
 };
 
 export const test = base.extend<BankFixtures>({
   meta: async ({}, use) => {
-    await use(loadTenantMeta());
+    const meta = loadTenantMeta();
+    // A fresh run provisions new hostnames, whose TLS leaves the ingress mints
+    // on demand. Warm them before any spec makes a call, or the first request
+    // to each service loses the mint race and surfaces as a 502. Memoized, so
+    // this costs one wait per process, not one per test.
+    await ensureTenantWarm(meta);
+    await use(meta);
   },
 
   strict: async ({ page }, use) => {
@@ -90,6 +107,15 @@ export const test = base.extend<BankFixtures>({
   },
 
   customerContext: async ({ browser }, use) => {
+    const context = await browser.newContext({
+      ignoreHTTPSErrors: true,
+      bypassCSP: true,
+    });
+    await use(context);
+    await context.close();
+  },
+
+  customer2Context: async ({ browser }, use) => {
     const context = await browser.newContext({
       ignoreHTTPSErrors: true,
       bypassCSP: true,

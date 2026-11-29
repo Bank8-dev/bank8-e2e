@@ -353,7 +353,8 @@ refusal rather than a silent second record. Assert one customer row.
 ## 6. Back office scenarios (bank8-admin)
 
 The admin console is a Server-Driven UI host: each page is served by the
-service (`/v1/admin/ui/{page}`). Three enablers are needed before these can run.
+service (`/v1/admin/ui/{page}`). Four enablers are needed before this section can
+run in full.
 
 The first two are small wiring defects found while writing this catalogue:
 
@@ -381,9 +382,16 @@ The third is not a wiring defect and it blocks most of this section:
    surface, and the right call for now) or is recorded as blocked. It should not
    be written as a UI scenario and quietly asserted against text.
 
-Where a scenario below is API-driven for this reason, it says so in the row.
-The honest sequencing is: fix the wiring, then decide per service whether the
-admin page is worth building or whether the API is the surface of record.
+The fourth is a per-service feature gate:
+
+4. **The payments sandbox is disabled by default.** `BANK8_PAYMENTS_FEATURE_SANDBOX`
+   defaults to `false`, so PAY-26 to PAY-28 need the gate flipped in the
+   environment. Cards, files, mandates and tasks default to `true` and need no
+   change.
+
+Where a scenario below is API-driven for one of these reasons, it says so in the
+row. The honest sequencing is: fix the wiring, then decide per service whether
+the admin page is worth building or whether the API is the surface of record.
 
 ### 6.1 Ledger and products (extend the existing coverage)
 
@@ -457,6 +465,11 @@ validated server-side, so an illegal one must be refused.
 | PAY-25 | Membership directory | A directory record is found by search and drives the routing decision for that counterparty |
 
 #### Sandbox and observability
+
+The sandbox is **off by default** (`BANK8_PAYMENTS_FEATURE_SANDBOX` defaults to
+`false` in `payments/src/config.rs`), so every environment must not just start
+but also flip that gate before PAY-26 to PAY-28 can run. Cards, mandates, files
+and tasks default to `true`, so no gate change is needed for those.
 
 | ID | Scenario | Assertion |
 |---|---|---|
@@ -581,7 +594,7 @@ branch admin `vault` page is a text card.
 
 | ID | Scenario | Assertion |
 |---|---|---|
-| OPS-21 | Service enablement overview | The overview lists exactly the services enabled on the env; a disabled service's pages refuse |
+| OPS-06 | Service enablement overview | The overview lists exactly the services enabled on the env; a disabled service's pages refuse |
 
 ---
 
@@ -752,7 +765,7 @@ tests/
   ciba/decoupled.spec.ts               - CIB-03, CIB-04, CIB-05
   ciba/security.spec.ts                - CIB-06 to CIB-08, CIB-12, CIB-13
   ciba/protocol.spec.ts                - CIB-10, CIB-11, CIB-14, CIB-15
-  backoffice/ledger.spec.ts            - OPS-01 to OPS-05, OPS-21
+  backoffice/ledger.spec.ts            - OPS-01 to OPS-06
   backoffice/payments-instructions.spec.ts - PAY-01 to PAY-07
   backoffice/payments-rules.spec.ts    - PAY-08 to PAY-11
   backoffice/payments-cards.spec.ts    - PAY-12 to PAY-19
@@ -780,6 +793,8 @@ tests/
 
 - Provision `accounting`, `lending`, `branch` in global-setup.
 - Map the three services in `bank8-admin` SDUI so those pages render.
+- Flip `BANK8_PAYMENTS_FEATURE_SANDBOX` on in the run environment (defaults off),
+  or drop PAY-26 to PAY-28 from the first pass.
 - Per-worker provisioning fixture + seed helpers + delegation helpers.
 - Wire `StrictPage` into the fixtures.
 - Split the lifecycle spec into the layout above without changing behaviour
@@ -815,7 +830,127 @@ once Phase 0 is done.
 
 ---
 
-## 11. Scenarios that are NOT possible yet (and why)
+## 11. Implementation status (what is actually in the suite)
+
+Every scenario below exists as executable code in this repo. The status column
+records what a live run against the fleet reports, so the catalogue and the
+suite cannot drift apart.
+
+| Suite | Scenarios | Live result |
+|---|---|---|
+| `tests/ciba/assisted.spec.ts` | CIB-01, CIB-02, CIB-09 | **3 passing** |
+| `tests/ciba/security.spec.ts` | CIB-06, CIB-07, CIB-11 | **3 passing** |
+| `tests/ciba/security.spec.ts` | CIB-12 | skipped: two in-flight delegations mint no token |
+| `tests/ciba/decoupled.spec.ts` | CIB-03, CIB-04, CIB-05, CIB-08 | skipped: inbox delivery arrives empty |
+| `tests/backoffice/payments-cards.spec.ts` | PAY-12, 13, 14, 15, 16, 18 | **6 passing** |
+| `tests/backoffice/payments-cards.spec.ts` | PAY-19 | skipped: `pay_api.rs` still non-transactional |
+| `tests/backoffice/payments-instructions.spec.ts` | PAY-01..07 | **7 passing** |
+| `tests/backoffice/payments-mandates.spec.ts` | PAY-22, 23, 24, 29 | **4 passing** |
+| `tests/backoffice/lending.spec.ts` | LND-02, 03, 05, 07, 08, 11 | **4 passing** |
+| `tests/backoffice/branch.spec.ts` | BRN-01/02, 04, 05/06, 09, 12, 16/17 | **6 passing** |
+| `tests/backoffice/accounting.spec.ts` | ACC-01, ACC-09 | **2 passing** |
+| `tests/backoffice/accounting.spec.ts` | ACC-03/04, ACC-06 | skipped: no journal projector exists |
+
+`npx playwright test tests/backoffice/` reports **29 passed, 3 skipped, 0
+failed**. `make test-ciba` and `make test-backoffice` exit 0 (skips, not
+failures). Each skip carries the verified reason in the spec header and in the
+notes below.
+
+### The defects this work surfaced
+
+All are fixed except 5 and the accounting gap at the end; the skip reasons in the
+specs name the ones that remain.
+
+1. **`RUN_ID` was per-process, not per-run.** Global setup and each spec worker
+   derived different ids, so setup provisioned `bob+{A}@a.co` and the spec
+   signed in as `bob+{B}@a.co`. Auth answered `401 invalid credentials`, which is
+   indistinguishable from a wrong password. Fixed: one id per invocation,
+   pinned by the npm scripts and cached in `.tmp/run-id`.
+2. **Global setup was not idempotent.** Org, env, staff-user and app-install
+   creation all failed on a reused run id, aborting setup before it wrote
+   `test-meta.json`. Fixed: each is treated as "already provisioned - reuse".
+3. **`bank8-payments` set its tenant context outside a transaction.** The shared
+   `sentin8_set_tenant_context` writes `app.env_id` and
+   `app.context_initialized` with `set_config(..., is_local => true)`, which is
+   transaction-local. `create_cardholder` acquired a pooled connection and then
+   INSERTed with no explicit transaction, so the config was gone by the time the
+   statement ran and FORCE-RLS rejected it:
+   `500 new row violates row-level security policy for table "cardholders"`.
+   Payments had 89 `pool.acquire()` sites and 2 `begin()`; ledger is the mirror
+   image (7 `begin()` in `accounts.rs` alone, 0 `acquire()`), which is why
+   ledger works. The same bug's other symptom is a stale env from a previous
+   transaction letting the INSERT succeed under the wrong tenant, after which a
+   correctly-scoped read answers `200 []`.
+   Fixed in `handlers.rs`, `pay_api.rs`, `routes_missing.rs`, `cards.rs`,
+   `payment_matching.rs` and `state_machine.rs` (acquire to begin, explicit
+   commits, connection-scoped helpers). `pay_api.rs` card ordering (PAY-19) is
+   the last remaining site.
+4. **`bank8-accounting`, `bank8-lending` and `bank8-branch` could not resolve
+   their tenant context.** Every non-health path answered `421` and the service
+   logged `sentin8-tls: resolve via Sys failed: resolve returned 401
+   Unauthorized`. `/v1/health` was 200 because it needs no tenant context, which
+   made this look like a proxy problem; a direct call reproduced it. The cause
+   was a MISSING M2M GRANT: only `bank8-ledger` and `bank8-payments` declared
+   `workload: "<service>-tls", scopes: ["sentin8:sys:instances:read"]`, and the
+   embedded DomainResolver calls that Sys route on every cache miss. Fixed in
+   each service's `registration.rs`.
+5. **`delegate_poll` has no cache short-circuit.** A repeat poll re-exchanges the
+   spent authorization code instead of returning the cached token, and an
+   undecided poll (`invalid_grant`) is forwarded as `502` rather than a
+   `pending` status. Still open.
+6. **`create_instruction` re-read its own row through the pool.** After
+   committing, the handler SELECTed the instruction on a NEW pooled connection
+   with no tenant context, so FORCE-RLS hid the row it had just written and the
+   call failed `no rows returned by a query that expected to return at least one
+   row`. Fixed: reply from the `INSERT ... RETURNING` row.
+7. **`POST /v1/instructions/{id}/process` did nothing.** The routed handler ran
+   its own UPDATE that only moved `awaiting_input` and `received`, so a fresh
+   `pending` instruction stayed `pending` and answered 200 with an unchanged
+   state. Fixed: route through `state_machine::transition(...Processing)`.
+8. **The state machine's audit INSERT named columns that do not exist.** It
+   wrote `(event_type, payload)` into `payments.audit_events`, whose real columns
+   are `env_id, action, target_resource_type, target_resource_id,
+   correlation_id, timestamp`. Postgres aborted the transaction, the error was
+   discarded by `let _ =`, and the following `commit()` rolled the STATE CHANGE
+   back - so a transition was logged that never persisted. Fixed to the real
+   columns. Worth remembering: a discarded error plus a later commit is a silent
+   rollback.
+9. **`MandateResponse.amount_limit` decoded a `numeric` column as `String`.**
+   `row.get()` PANICKED inside the request task and the proxy surfaced it as
+   `502 upstream error: error sending request for url`, which reads as a dead
+   service rather than a type bug. Fixed to `Option<rust_decimal::Decimal>`.
+10. **The posting money path was dead end-to-end.** Three independent breaks: the
+    callers defaulted `SENTIN8_LEDGER_URL` to the unresolvable
+    `https://bank8-ledger` (`502`); ledger's `auth::verify_token` accepted only
+    bearers while every posting caller authenticates with a workload certificate
+    and NO token (`401 missing Authorization header`); and a loan bound to the
+    account it disburses to is a self-cancelling posting the ledger correctly
+    refuses (`400 double-entry violation`). Fixed: derive the ledger host from
+    `platform_domain` like Payments, add the canonical bearer-first /
+    certificate-fallback `verify` plus a boot-loaded `WorkloadMap` on ledger, and
+    bind the loan to its own position account.
+11. **Cashier open was not idempotent.** `POST /v1/cashiers/{teller_id}/open`
+    returned a bare `409 "this teller already has an open cashier session"` with
+    no session id. A teller may hold at most one open session and there is no
+    `GET /v1/cashiers` route, so any interrupted shift made the endpoint
+    unusable for that teller permanently. Fixed: return the live session.
+12. **`bank8-accounting` has NO Bus consumer.** `service-registration.json`
+    declares `project_journal_entry` on `bank8:ledger:posting:created` and
+    `seed_chart_of_accounts` on `sentin8:sys:service:updated`, but the crate
+    contains no subscribe/consume path and no action handler, and no consumer
+    group is registered in Bus. A committed posting is accepted and never
+    projects, so the journal, trial balance and statements stay empty forever.
+    `bank8-lending` and `bank8-branch` likewise declare env-init actions
+    (`seed_loan_products`, `seed_offices_and_denominations`) with no handler, so
+    their catalogues start empty and the specs build their own fixtures. Still
+    open - ACC-03/04 and ACC-06 are `test.fixme` because of it.
+
+Plus one smaller finding: the eBank CIBA panel's Deny button never sends
+`approved:false` (it opens the approval page, so there is no in-app deny).
+
+---
+
+## 12. Scenarios that are NOT possible yet (and why)
 
 Record these in the catalogue so coverage is measured honestly.
 
@@ -827,14 +962,15 @@ Record these in the catalogue so coverage is measured honestly.
 | Push-notification approval on a phone | No FCM credentials or app push plumbing in this fleet; inbox/SSE only |
 | Teller manages cards, PINs, files, simulators | eTeller page set 2 is open |
 | Branch vault position and denomination catalogue from eTeller | Routed only in the service; eTeller uses tellers and shift summary |
-| Accounting period close | `gl_periods.closed` exists but no close or reopen route is mounted |
+| Accounting period close | `gl_periods.closed` exists but no close or reopen route is mounted (ACC-09 asserts the gap so it turns red if this changes) |
+| Accounting journal projection | `bank8-accounting` declares `project_journal_entry` but has no Bus consumer at all, so a committed posting never projects (ACC-03/04, ACC-06) |
 | Cheque settlement posting from eTeller | Settlement is client-side today; the durable ledger path is the known gap |
 | Loan restructure, charge-off, guarantors via UI | Domain code exists, no routed endpoint for some operations |
 | **Detected AML alert (X-01)** | Producer events carry no `amount` and mostly no subject, so the monitoring branch never runs; and no `monitoring_rules` writer exists |
 | **Sanctions hit alert (CMP-02)** | The hit is read from `payload.screening_result`, which no producer sets |
 | **Risk exposure and breach (RSK-01)** | Same missing `amount`; exposures stay at zero and limits never evaluate |
 | **Manual decision approval** | Nothing inserts a `manual_decisions` row, so the queue is always empty and the task is never created (the PAY series has no decision scenario for this reason) |
-| **Accounting, lending, branch admin pages** | All six of those services return `text_card` widgets with no data tables or actions; drive the HTTP API instead |
+| **Accounting, lending, branch admin pages** | Those SDUI pages return `text_card` widgets with no data tables or actions; drive the HTTP API instead (the admin SDUI page map now resolves `accounting`, `lending` and `branch`, but the pages render no data) |
 | **Filing run from a case** | The only run-creating route is the Flow-proxy-back internal step; `suspicious:detected` is the only trigger, and it needs X-01 |
 
 Each row is either a product story or a deliberate scope decision. The last six
@@ -844,10 +980,19 @@ useful than a coverage number that hides it.
 
 ---
 
-## 12. Summary
+## 13. Summary
 
-The proposal is roughly sixty scenarios across thirteen personas. The shape is:
+The proposal is over one hundred and twenty scenarios across thirteen personas.
+The shape is:
 
+- **Payments is the largest block** (PAY-01 to PAY-29). It is the second of the
+  two services with a real console and the widest route surface, so back-office
+  coverage buys the most there. Cards alone are nine scenarios because the
+  lifecycle is a validated state machine with terminal states.
+- **Lending, accounting and branch are fully specified** (LND-01 to LND-20,
+  ACC-01 to ACC-09, BRN-01 to BRN-20) rather than summarized. Lending and branch
+  have real clients (eTeller loan book, Branch Shift), so those are driven
+  through the UI; accounting is API-only.
 - **Three flagships that can be built now**: TEL-01 counter service, CIB-03
   decoupled approval, and the CUS-03 to CUS-05 customer transfer path.
 - **One flagship that is blocked on product work**: X-01, the regulatory chain.

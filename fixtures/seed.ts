@@ -22,7 +22,7 @@
 
 import { type APIRequestContext, expect } from '@playwright/test';
 
-import { postJson, type JsonResponse } from './api.js';
+import { getJson, postJson, postJsonRetrying, type JsonResponse } from './api.js';
 import { logStep } from './log.js';
 
 /** The persona fields a sign-up needs. */
@@ -75,11 +75,20 @@ export async function seedLedgerCustomer(
   ledgerBase: string,
   displayName: string,
   email?: string,
+  headers?: Record<string, string>,
+  authUserId?: string,
 ): Promise<string> {
-  const res: JsonResponse = await postJson(request, `${ledgerBase}/v1/customers`, {
-    display_name: displayName,
-    ...(email ? { email } : {}),
-  });
+  const auth: Record<string, string> = headers ? { ...headers } : {};
+  // Retrying variant: the ledger host's certificate is minted on demand, and a
+  // brand-new run hits the BFF's forward client mid-mint (502 "error sending
+  // request for url"). A customer create carries no idempotency key, but it is
+  // naturally idempotent by the unique-email rule, so a retry is absorbed.
+  const res: JsonResponse = await postJsonRetrying(
+    request,
+    `${ledgerBase}/v1/customers`,
+    { display_name: displayName, ...(email ? { email } : {}) },
+    auth,
+  );
   // 409 = already present; the list lookup below resolves the id in that case.
   if (res.status !== 201 && res.status !== 200 && res.status !== 409) {
     throw new Error(
@@ -94,9 +103,25 @@ export async function seedLedgerCustomer(
       return created.id;
     }
   }
-  const id = await findCustomerId(request, ledgerBase, email ?? displayName);
-  expect(id, `ledger customer ${displayName} must exist after seeding`).toBeTruthy();
-  logStep(`[seed] ledger customer ${displayName} already exists -> ${id}`);
+  // 409 means a customer already exists for that identity. The APP creates this
+  // row itself on a customer's first sign-in (`ensureLedgerCustomer`), and it is
+  // created WITHOUT an email - so an email lookup alone answers "not found" and
+  // this helper used to fail on the second customer in a run. Resolve by the
+  // Auth identity instead, which is the real key.
+  const rows = await listCustomers(request, ledgerBase, headers ?? {});
+  const byIdentity = authUserId
+    ? rows.find((r) => (r.sentin8_auth_user_id ?? '') === authUserId)
+    : undefined;
+  const byEmail = email
+    ? rows.find((r) => (r.email ?? '').toLowerCase() === email.toLowerCase())
+    : undefined;
+  const id = byIdentity?.id ?? byEmail?.id ?? '';
+  expect(
+    id,
+    `ledger customer ${displayName} must be resolvable after a 409 (app may have created it: ` +
+      `${rows.length} customers visible)`,
+  ).toBeTruthy();
+  logStep(`[seed] ledger customer ${displayName} resolved -> ${id}`);
   return id;
 }
 
@@ -105,20 +130,25 @@ export async function findCustomerId(
   request: APIRequestContext,
   ledgerBase: string,
   search: string,
+  headers: Record<string, string> = {},
 ): Promise<string> {
+  // The list is tenant-scoped: without the caller's auth headers this returns an
+  // empty set, which reads as "the customer was never created".
   const res = await request.get(
     `${ledgerBase}/v1/customers?search=${encodeURIComponent(search)}`,
-    { failOnStatusCode: false },
+    { headers, failOnStatusCode: false },
   );
   const body = (await res.json().catch(() => null)) as unknown;
-  const items = Array.isArray(body)
-    ? body
-    : ((body as { data?: unknown })?.data as unknown) ?? [];
+  const unwrapped = (body as { data?: unknown })?.data ?? body;
+  const items = Array.isArray(unwrapped)
+    ? unwrapped
+    : ((unwrapped as { accounts?: unknown })?.accounts ?? []);
   const rows = (Array.isArray(items) ? items : []) as Array<{ id?: string; email?: string; display_name?: string }>;
-  const hit =
-    rows.find((r) => (r.email ?? '').toLowerCase() === search.toLowerCase()) ??
-    rows.find((r) => (r.display_name ?? '').includes(search)) ??
-    rows[0];
+  // Match the EMAIL exactly. Falling back to display_name or rows[0] is wrong
+  // here: several customers legitimately share a display name, and picking the
+  // first row silently returns SOMEONE ELSE's customer - which then produces a
+  // delegation against the wrong party.
+  const hit = rows.find((r) => (r.email ?? '').toLowerCase() === search.toLowerCase());
   return hit?.id ?? '';
 }
 
@@ -133,8 +163,12 @@ export interface ProductSummary {
 export async function listProducts(
   request: APIRequestContext,
   ledgerBase: string,
+  headers?: Record<string, string>,
 ): Promise<ProductSummary[]> {
-  const res = await request.get(`${ledgerBase}/v1/products`, { failOnStatusCode: false });
+  const res = await request.get(`${ledgerBase}/v1/products`, {
+    headers: headers ?? {},
+    failOnStatusCode: false,
+  });
   expect(res.status(), 'product catalogue must be readable').toBe(200);
   const body = (await res.json()) as unknown;
   const rows = Array.isArray(body) ? body : (((body as { data?: unknown })?.data as unknown) ?? []);
@@ -146,8 +180,9 @@ export async function findProduct(
   request: APIRequestContext,
   ledgerBase: string,
   name: string,
+  headers?: Record<string, string>,
 ): Promise<ProductSummary> {
-  const products = await listProducts(request, ledgerBase);
+  const products = await listProducts(request, ledgerBase, headers);
   const hit = products.find((p) => (p.name ?? '').toLowerCase() === name.toLowerCase());
   if (!hit) {
     throw new Error(
@@ -170,12 +205,29 @@ export async function openAccount(
   customerId: string,
   productId: string,
   nickname: string,
+  headers?: Record<string, string>,
+  accountType = 'customer',
+  denomination = 'CAD',
 ): Promise<string> {
-  const res = await postJson(request, `${ledgerBase}/v1/accounts`, {
-    customer_id: customerId,
-    product_id: productId,
-    nickname,
-  });
+  const res = await postJsonRetrying(
+    request,
+    `${ledgerBase}/v1/accounts`,
+    {
+      // Omitted entirely when empty: the field is `Option<Uuid>`, so an empty
+      // STRING fails deserialisation. A customer opening their own account
+      // sends no customer_id at all - the ledger derives it from the caller's
+      // linked identity.
+      ...(customerId ? { customer_id: customerId } : {}),
+      product_id: productId,
+      // `account_type` is REQUIRED even though the product implies it: it
+      // distinguishes a customer holding from an internal counterparty
+      // account, and the holder-scoped RLS filter keys on it.
+      account_type: accountType,
+      nickname,
+      denomination,
+    },
+    headers ?? {},
+  );
   if (res.status !== 201 && res.status !== 200) {
     throw new Error(
       `open account '${nickname}' failed with HTTP ${res.status}: ` +
@@ -258,4 +310,227 @@ export async function committedBalance(
     (b) => (b.phase ?? '').toUpperCase() === 'COMMITTED' && (b.denomination ?? denomination) === denomination,
   );
   return row?.amount ?? null;
+}
+
+/**
+ * Ensure the ledger catalogue has the three standard retail products.
+ *
+ * Global setup provisions services and apps but no PRODUCTS: products are
+ * tenant business data, created by an administrator. The lifecycle spec creates
+ * them through the Admin UI, which is right for the spec about product
+ * authoring - but every other spec that needs an account to exist should not
+ * have to replay that screen journey. Seeding them here is the same public
+ * `POST /v1/products` + `/activate` an administrator would call.
+ *
+ * Idempotent: an existing product with the same name is reused.
+ */
+export async function ensureRetailProducts(
+  request: APIRequestContext,
+  ledgerBase: string,
+  headers: Record<string, string>,
+): Promise<ProductSummary[]> {
+  const wanted = [
+    { product_type: 'current_account', name: 'iBank Checking' },
+    { product_type: 'savings_account', name: 'iBank Savings' },
+    { product_type: 'credit_card', name: 'iBank Credit Card' },
+  ];
+  const existing = await listProducts(request, ledgerBase, headers).catch(() => []);
+  const out: ProductSummary[] = [];
+
+  for (const spec of wanted) {
+    const found = existing.find((p) => (p.name ?? '') === spec.name);
+    if (found) {
+      out.push(found);
+      continue;
+    }
+    const created = await postJsonRetrying(
+      request,
+      `${ledgerBase}/v1/products`,
+      { product_type: spec.product_type, name: spec.name, parameters: {}, modules: {} },
+      headers,
+    );
+    if (created.status >= 300) {
+      throw new Error(
+        `seed product '${spec.name}' failed (${created.status}): ` +
+          String(JSON.stringify(created.body)).slice(0, 200),
+      );
+    }
+    const product = created.body as ProductSummary;
+    // A product must be ACTIVE before an account can reference it.
+    const activated = await postJson(
+      request,
+      `${ledgerBase}/v1/products/${product.id}/activate`,
+      {},
+      headers,
+    );
+    if (activated.status >= 300) {
+      logStep(
+        `[seed] product '${spec.name}' could not be activated (${activated.status}) - ` +
+          `accounts may refuse it`,
+      );
+    }
+    logStep(`[seed] product '${spec.name}' -> ${product.id}`);
+    out.push(product);
+  }
+  return out;
+}
+
+/**
+ * Link a ledger customer to an Auth identity.
+ *
+ * Until this link exists, a CIBA delegation reads NOTHING: the delegated token
+ * is scoped to the identity behind the login hint, and the ledger's
+ * holder-scoped RLS matches accounts through `customers.sentin8_auth_user_id`.
+ * An unlinked customer therefore answers `200 []`, which is indistinguishable
+ * from "the delegation does not work" - and that is exactly how it presents.
+ *
+ * The app performs this link on a customer's first sign-in; a seeded customer
+ * must do it explicitly.
+ */
+export async function linkAuthIdentity(
+  request: APIRequestContext,
+  ledgerBase: string,
+  customerId: string,
+  authUserId: string,
+  headers: Record<string, string>,
+): Promise<void> {
+  if (!customerId || !authUserId) {
+    // Nothing to link: either id is missing, and posting to `/customers//link-auth`
+    // would fail in a way that reads like an auth bug. Skip with a log.
+    logStep(`[seed] link-auth skipped (customer='${customerId}' user='${authUserId}')`);
+    return;
+  }
+  const res = await postJsonRetrying(
+    request,
+    `${ledgerBase}/v1/customers/${customerId}/link-auth`,
+    { sentin8_auth_user_id: authUserId },
+    headers,
+  );
+  // 409 = already linked to THIS identity, which is the desired end state.
+  if (res.status >= 300 && res.status !== 409) {
+    logStep(
+      `[seed] link-auth for ${customerId} answered ${res.status}: ` +
+        String(JSON.stringify(res.body)).slice(0, 160),
+    );
+    return;
+  }
+  logStep(`[seed] customer ${customerId} linked to auth user ${authUserId}`);
+}
+
+/**
+ * The Auth user id for an email, read from the Auth admin surface.
+ *
+ * `customerSignIn` already returns a session for the identity; this resolves the
+ * numeric/session-independent USER id that the ledger stores.
+ */
+export async function resolveAuthUserId(
+  request: APIRequestContext,
+  authAdminBase: string,
+  email: string,
+  headers: Record<string, string>,
+): Promise<string> {
+  const res = await getJson(request, `${authAdminBase}/v1/admin/users?limit=200`, headers);
+  if (res.status >= 300) return '';
+  const root = res.body as { users?: Array<{ id: string; email: string }> } | Array<{ id: string; email: string }>;
+  const users = Array.isArray(root) ? root : (root?.users ?? []);
+  return users.find((u) => (u.email ?? '').toLowerCase() === email.toLowerCase())?.id ?? '';
+}
+
+/**
+ * Open an account THROUGH THE CUSTOMER APP.
+ *
+ * The ledger refuses a self-service account create unless the caller's Auth
+ * identity is linked to a customer row, and the app creates/link that row on
+ * demand (`ensureLedgerCustomer`) before posting. Reproducing that handshake by
+ * API is possible but couples a spec to an internal ordering that the app owns -
+ * and a customer opening an account is a UI journey anyway.
+ *
+ * Requires the caller to already be signed in to eBank on `page`.
+ */
+export async function openAccountViaApp(
+  page: import('@playwright/test').Page,
+  productName: string,
+  nickname: string,
+): Promise<void> {
+  const {
+    clickFlutterButton,
+    getFlutterTexts,
+    typeFlutterField,
+    typeFlutterFieldByIndex,
+    waitForFlutterSemantics,
+    waitForFlutterText,
+  } = await import('./harness.js');
+
+  // Products -> the product card -> detail form.
+  await waitForFlutterSemantics(page, 3_000);
+  await clickFlutterButton(page, 'Products', true);
+  await page.waitForTimeout(600);
+  await waitForFlutterText(page, productName, 10_000);
+  await clickFlutterButton(page, productName);
+  await page.waitForTimeout(600);
+  await waitForFlutterSemantics(page, 3_000);
+  await waitForFlutterText(page, 'Open Account', 10_000);
+
+  // The nickname field renders with the label as a SIBLING text node, so a
+  // label-scoped lookup can miss it; it is the only textbox on this form.
+  //
+  // Verify the value actually reached the field before submitting: the form is
+  // rebuilt when the page settles, so an early write can land in a discarded
+  // editing host and the submit then no-ops with no error - which reads as a
+  // dead button.
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      await typeFlutterField(page, 'Account Name (Nickname)', nickname);
+    } catch {
+      await typeFlutterFieldByIndex(page, 0, nickname);
+    }
+    await page.waitForTimeout(400);
+    const held = await page.evaluate(() =>
+      Array.from(document.querySelectorAll('input')).map((e) => (e as HTMLInputElement).value ?? ''),
+    );
+    if (held.some((v) => v.includes(nickname))) break;
+    logStep(`[seed] nickname not in the field yet (attempt ${attempt + 1})`);
+    await page.waitForTimeout(500);
+  }
+  await page.waitForTimeout(300);
+
+  // Click and CONFIRM. The submit is a form post; if the click lands while the
+  // form is still laying out it is dropped with no error, which looks like a
+  // dead button. Retry until the app's own success message appears.
+  const deadline = Date.now() + 30_000;
+  while (Date.now() < deadline) {
+    await clickFlutterButton(page, 'Open Account', true, 4_000).catch(() => undefined);
+    for (let wait = 0; wait < 12; wait++) {
+      await page.waitForTimeout(500);
+      const text = (await getFlutterTexts(page).catch(() => [] as string[])).join(' ');
+      if (text.includes('Account opened successfully')) {
+        logStep(`[seed] account '${nickname}' opened via the app`);
+        return;
+      }
+    }
+  }
+  throw new Error(
+    `opening '${nickname}' in the app did not confirm; page said: ` +
+      (await getFlutterTexts(page).catch(() => [] as string[])).slice(0, 12).join(' | '),
+  );
+}
+
+/** All customers visible to the caller, for identity/email resolution. */
+async function listCustomers(
+  request: APIRequestContext,
+  ledgerBase: string,
+  headers: Record<string, string>,
+): Promise<Array<{ id: string; email?: string; sentin8_auth_user_id?: string }>> {
+  const res = await getJson(request, `${ledgerBase}/v1/customers`, headers);
+  if (res.status >= 300) return [];
+  const body = res.body as unknown;
+  const unwrapped = (body as { data?: unknown })?.data ?? body;
+  const rows = Array.isArray(unwrapped)
+    ? unwrapped
+    : ((unwrapped as { customers?: unknown })?.customers ?? []);
+  return (Array.isArray(rows) ? rows : []) as Array<{
+    id: string;
+    email?: string;
+    sentin8_auth_user_id?: string;
+  }>;
 }

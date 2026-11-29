@@ -72,22 +72,39 @@ export function bffOrigin(hostname: string): string {
 }
 
 /**
- * Origin of the customer (tenant) Auth for this run's org.
+ * The env slug an app host belongs to.
  *
- * Global setup installs eBank with the default Auth, which for a customer app
- * is the ORG-scoped host `auth.{org-domain}` (not env-scoped): both the app
- * slug and the env slug are dropped.
+ * `bank8-eteller.prod.{org}` -> `prod`. Taken from the hostname rather than
+ * assumed, because the slug is operator-chosen.
+ */
+export function envSlugOf(hostname: string): string {
+  const parts = hostname.split('.');
+  return parts.length >= 2 ? parts[1] : 'prod';
+}
+
+/**
+ * Origin of the customer (tenant) Auth for an app host's ENV.
+ *
+ * The runtime context each app serves (`/v1/app/runtime/context`) reports
+ * `sentin8_auth_domain` as `https://auth.{env}.{org-domain}` - ENV-scoped, not
+ * org-scoped. Verified against a live instance: an eTeller installed at
+ * `bank8-eteller.prod.{org}` reports `auth.prod.{org}`.
+ *
+ * Getting this wrong is not a small mistake: signing in at `auth.{org}`
+ * instead answers 401 for a user who exists at the env-scoped host, which reads
+ * exactly like a wrong password.
  */
 export function tenantAuthOrigin(meta: TenantMeta): string {
-  return `https://auth.${meta.ibankOrgDomain}`;
+  return `https://auth.${envSlugOf(meta.ebankHostname)}.${meta.ibankOrgDomain}`;
 }
 
 /**
  * Origin of the staff Auth.
  *
- * Both staff apps (eTeller, Admin) are installed with an explicit `auth_url`
- * of `https://auth.staff.{org-domain}`, so staff sign-in happens there and not
- * at the customer Auth.
+ * Both staff apps (eTeller, Admin) are installed with an explicit `auth_url` of
+ * `https://auth.staff.{org-domain}`, which the runtime context reports as
+ * `auth_domain`. Staff users live in the staff Auth env, so this is the only
+ * host that can authenticate them.
  */
 export function staffAuthOrigin(meta: TenantMeta): string {
   return `https://auth.staff.${meta.ibankOrgDomain}`;

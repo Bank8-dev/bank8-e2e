@@ -438,7 +438,23 @@ export async function signUpViaApp(
     }
   }
   if (!pathResolved) {
-    throw new Error(`signUpViaApp: unexpected URL after sign-up: ${page.url()}`);
+    // The commonest cause is NOT a broken OAuth loop: it is a sign-up that the
+    // auth server REFUSED because the address already exists ("auth: sign_up
+    // email already registered"). The form then just sits there and the generic
+    // URL message sends you hunting a redirect bug that is not there. Name the
+    // real cause so a reused run id (or a re-run against an existing env) is
+    // obvious at a glance.
+    const stuck = page.url();
+    const onSignUpForm = stuck.includes('/sign-up');
+    throw new Error(
+      onSignUpForm
+        ? `signUpViaApp: still on the sign-up form after submitting ${email}. ` +
+          'That is what the auth server does when the address ALREADY EXISTS ' +
+          '(it answers "email already registered" and does not redirect). ' +
+          'A reused run id from a previous invocation produces exactly this; ' +
+          'confirm in the auth log and re-run with a fresh SENTIN8_E2E_RUN_ID.'
+        : `signUpViaApp: unexpected URL after sign-up: ${stuck}`,
+    );
   }
   // Wait for the OAuth callback to complete (BFF8 → /auth/callback → app).
   await page.waitForURL((u) => !u.toString().includes('auth.'), {

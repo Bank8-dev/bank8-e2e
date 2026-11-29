@@ -13,7 +13,7 @@
 // CLI's device-flow sign-in in global-setup posts against it) - it is
 // the single `URLs.platformAuth` entry, derived from SENTIN8_DOMAIN.
 
-import { existsSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { platformDomain } from './env.js';
 
@@ -113,12 +113,54 @@ export const Auth8URL = `https://auth.ops.sys.${DOMAIN}`;
 
 // ── Personas ───────────────────────────────────────────────────────────
 
-// ── Timestamp helper ──────────────────────────────────────────────────
-// Generates a unique run ID so tests can be re-run without resetting
-// the database. Each run gets a fresh timestamp appended to user
-// emails, org names, and env names.
+// ── Run ID ────────────────────────────────────────────────────────────
+//
+// ONE id per RUN, shared by every process in it, not one per process.
+//
+// Global setup runs in the Playwright runner process; each spec file then runs
+// in its own worker process with its own copy of this module. A `Date.now()`
+// evaluated at module load therefore yields a DIFFERENT id in each, and the
+// failure is silent and severe: setup provisions org `ibank{ID_A}` with
+// personas `bob+{ID_A}@a.co`, writes them to `.tmp/test-meta.json`, and then a
+// worker derives `bob+{ID_B}@a.co` for its sign-in. That user does not exist,
+// so Auth answers `401 invalid credentials` - which reads exactly like a wrong
+// password.
+//
+// Resolution order:
+//   1. `SENTIN8_E2E_RUN_ID` - set by the runner (or a wrapping script) so the
+//      id is fixed for the whole invocation.
+//   2. `.tmp/run-id` - written once by whichever process loads this module
+//      first (global setup runs first, so in practice that is setup). Every
+//      later worker reads the same value.
+//   3. A fresh timestamp, persisted to `.tmp/run-id` for the others.
+//
+// `E2E_RESET_RUN_ID=1` forces a new id (a deliberate fresh run).
+function resolveRunId(): string {
+  const fromEnv = process.env.SENTIN8_E2E_RUN_ID;
+  if (fromEnv) return fromEnv;
 
-export const RUN_ID = Date.now().toString().slice(-8);
+  const dir = join(process.cwd(), '.tmp');
+  const file = join(dir, 'run-id');
+  if (!process.env.E2E_RESET_RUN_ID) {
+    try {
+      const existing = readFileSync(file, 'utf-8').trim();
+      if (existing) return existing;
+    } catch {
+      // No file yet - fall through and create one.
+    }
+  }
+
+  const fresh = Date.now().toString().slice(-8);
+  try {
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(file, fresh);
+  } catch {
+    // Read-only workspace: the id still works for this process.
+  }
+  return fresh;
+}
+
+export const RUN_ID = resolveRunId();
 
 export function withRunID(base: string): string {
   return `${base}${RUN_ID}`;

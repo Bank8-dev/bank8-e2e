@@ -26,7 +26,7 @@ ifneq ($(CLI_BIN),)
 CLI_EXPORT := SENTIN8_CLI_BIN="$(CLI_BIN)"
 endif
 
-.PHONY: help install lint test test-web test-android test-android-patrol test-android-integration test-lifecycle test-protocol report clean
+.PHONY: help install lint test test-web test-android test-android-patrol test-android-integration test-lifecycle test-protocol test-ciba test-backoffice test-payments test-lending test-branch test-accounting report clean
 
 help: ## Show this help
 	@echo "bank8-e2e (Playwright e2e)"
@@ -68,6 +68,24 @@ test-lifecycle: ## Lifecycle spec only
 
 test-protocol: ## HTTP-only protocol suites (4/6/8)
 	@$(CLI_EXPORT) pnpm run test:protocol
+
+test-ciba: ## Customer-access (CIBA) suites: assisted, decoupled, denial, security
+	@$(CLI_EXPORT) pnpm run test:ciba
+
+test-backoffice: ## Back-office suites: payments, lending, branch, accounting
+	@$(CLI_EXPORT) pnpm run test:backoffice
+
+test-payments: ## Payments only: instructions, cards, mandates
+	@$(CLI_EXPORT) pnpm run test:payments
+
+test-lending: ## Lending only: preview, origination, servicing, idempotency
+	@$(CLI_EXPORT) pnpm run test:lending
+
+test-branch: ## Branch only: offices, drawers, shift summary, vault transfers
+	@$(CLI_EXPORT) pnpm run test:branch
+
+test-accounting: ## Accounting only: chart, journal projection, trial balance
+	@$(CLI_EXPORT) pnpm run test:accounting
 
 report: ## Open the Playwright HTML report
 	@pnpm exec playwright show-report

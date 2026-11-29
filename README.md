@@ -37,6 +37,26 @@ work and why, so coverage can be measured honestly.
 | Tenant auth flows | `tests/protocol/suite4_tenant_auth_flows.spec.ts` | HTTP-only: OIDC discovery, JWKS, token, health on tenant auth hosts. |
 | Tenant resolution | `tests/protocol/suite6_tenant_resolution_enforcement.spec.ts` | HTTP-only: cross-tenant isolation, host resolution, 401 on cross-tenant. |
 | Token exchange | `tests/protocol/suite8_token_exchange.spec.ts` | HTTP-only: RFC 8693 token-exchange protocol behavior. |
+| CIBA - assisted | `tests/ciba/assisted.spec.ts` | CIB-01/02/09: customer confirms while signed in, walks a signed-out customer through sign-in-then-authorize, and proves the binding message + short code match on both sides. |
+| CIBA - decoupled | `tests/ciba/decoupled.spec.ts` | CIB-03/04/05/08: inbox delivery, denial never mints a token, expiry is terminal, ending the session cuts access. Currently skipped (see `SCENARIOS.md`). |
+| CIBA - security | `tests/ciba/security.spec.ts` | CIB-06/07/11/12: wrong approver refused, delegated scope narrowed, poll contract, two delegations isolated. |
+| Payments | `tests/backoffice/payments-*.spec.ts` | PAY-01..07 instructions, PAY-12..19 card lifecycle, PAY-22..25 mandates/metrics. Mutations currently skipped (see `SCENARIOS.md`). |
+| Lending | `tests/backoffice/lending.spec.ts` | LND-02/03/05/07/08/11: preview writes nothing, schedule closes exactly, apply-approve-open-disburse, repayment idempotency. |
+| Branch | `tests/backoffice/branch.spec.ts` | BRN-01..19: office/teller setup, drawer arithmetic, idempotency, zero-variance close, two-phase vault transfer. |
+| Accounting | `tests/backoffice/accounting.spec.ts` | ACC-01/03/04/06/09: chart of accounts, journal projection exactly-once, balance proof, the documented missing period-close route. |
+
+### Fixtures
+
+| Fixture | Purpose |
+|---|---|
+| `fixtures/tenant.ts` | Typed `.tmp/test-meta.json` loader plus the app/BFF/Auth origins. Customer Auth is ENV-scoped (`auth.{env}.{org}`); staff Auth is `auth.staff.{org}`. |
+| `fixtures/sign-in.ts` | `customerSignIn` / `staffSignIn` -> `{bffSession, auth, userId, mutationHeaders}`. Establishes the Auth session by API from the page context, then lets the app's own button complete a silent SSO. |
+| `fixtures/teller-session.ts` | Bob signed in to eTeller, with the BFF handle the `/delegate/*` calls must use (a delegation started without a staff session loses its `act` claim). |
+| `fixtures/admin-session.ts` | Ben signed in to Admin, plus `proxy(service)` and `warmServiceViaBff`. |
+| `fixtures/delegation.ts` | The CIBA primitives: `startDelegation`, `pollUntilToken` (the only call that mints), `denyCiba`, `approveAssisted`, `delegatedAccountCount`. |
+| `fixtures/seed.ts` | Public-API preconditions: identity, ledger customer + identity link, products, `openAccountViaApp`, and the ordering that makes them work. |
+| `fixtures/warmup.ts` | Waits for a fresh run's on-demand TLS leaves so the first call to each service does not lose the ACME mint race. |
+| `fixtures/strict.ts` | The `test` export used by the new suites: wires the console/HTTP recorder in and provides `staffContext`, `customerContext` and `customer2Context` (two customers must never share cookies). |
 
 ## Tenancy model - where every URL comes from
 
