@@ -23,6 +23,12 @@ eOpenCA consent flow) lives in the openfin8 vertical's own suite,
 [`OpenFin8/openfin8-e2e`](https://github.com/OpenFin8/openfin8-e2e) -
 this suite covers bank8's services and apps only.
 
+**Scenario catalogue**: [`SCENARIOS.md`](SCENARIOS.md) is the proposal for the
+full coverage: thirteen personas, roughly sixty scenarios across customer,
+teller, back office, compliance, risk and reporting, with full CIBA coverage
+(happy and adversarial). It also records which scenarios are blocked on product
+work and why, so coverage can be measured honestly.
+
 ## Suites
 
 | Suite | Path | Description |
@@ -172,7 +178,7 @@ therefore asserts with Flutter widget matchers inside the app.
 
 The android leg needs, in addition to a booted device:
 
-- `E2E_ENV_SLUG` and `E2E_ORG_DOMAIN` — the instance host is derived as
+- `E2E_ENV_SLUG` and `E2E_ORG_DOMAIN` - the instance host is derived as
   `bank8-ebank.{env_slug}.{org_domain}`.
 - `ANDROID_DEVICE_ID` when more than one device is attached.
 - `E2E_EXPECT_REACHABLE=1` to REQUIRE a live bootstrap. Without it the test
@@ -189,7 +195,7 @@ either. Consequences:
 - the device reaches the host (`10.0.2.2` pings) but cannot resolve
   `*.sentin8.dev`;
 - the TLS proxy is L4 and routes on SNI, so an IP-based URL does not work either;
-- the app therefore enrolls, attempts bootstrap, and **fails closed** — which is
+- the app therefore enrolls, attempts bootstrap, and **fails closed** - which is
   the correct product behaviour and what the android leg asserts.
 
 To get a fully green reachable run you need one of: a rootable (non-Play-Store)
