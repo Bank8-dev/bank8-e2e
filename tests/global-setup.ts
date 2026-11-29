@@ -211,7 +211,7 @@ export async function globalSetup(): Promise<void> {
 
   /**
    * Install an app instance via POST /v1/app/setup. The endpoint returns an
-   * RFW redirect (no hostname body), so the canonical default hostname is
+   * SDUI redirect (no hostname body), so the canonical default hostname is
    * derived here - matching setup_instance's derivation for non-custom
    * domains: {app_slug}.{env_slug}.{org_domain}.
    */
