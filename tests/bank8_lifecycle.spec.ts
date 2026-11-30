@@ -585,9 +585,21 @@ test.describe('Bank8 Lifecycle - Admin + eBank + eTeller (bank8 apps + services 
     const alice = { email: meta.aliceEmail, firstName: Personas.alice.firstName, lastName: Personas.alice.lastName, password: Personas.alice.password! };
     const appURL = `https://${meta.ebankHostname}`;
 
-    await signUpViaApp(page, context, appURL, alice.email, alice.firstName, alice.lastName, alice.password!);
+    // A run REUSES its environment (the run id persists in `.tmp/run-id`), so
+    // on a second invocation Alice already exists and the auth server refuses
+    // the duplicate address. That is not a broken sign-up path: fall back to
+    // signing her in, which is what a returning customer does. The scenario
+    // still asserts a REAL session either way - a half-created identity would
+    // fail at the sign-in, not pass silently.
+    const outcome = await signUpViaApp(
+      page, context, appURL, alice.email, alice.firstName, alice.lastName, alice.password!,
+    );
+    if (outcome === 'already-registered') {
+      logStep('[lifecycle] 2 step: Alice exists on this reused env - signing in');
+      await signInToTenantAuth8(page, context, appURL, alice.email, alice.password!);
+    }
     await assertSessionCookieSet(context, '__session');
-    logStep(`[lifecycle] 2 done: Alice signed up: ${alice.email}`);
+    logStep(`[lifecycle] 2 done: Alice has a real session: ${alice.email}`);
   });
 
   test(

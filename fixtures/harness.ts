@@ -300,6 +300,17 @@ export async function signInOnAuth8(page: Page, email: string, password: string)
 }
 
 /** Sign up a customer through an app (e.g. eBank at www.ibank.<domain>). */
+/**
+ * Outcome of a sign-up attempt.
+ *
+ * `already-registered` is a NORMAL result, not a failure: an environment is
+ * reused across invocations (the run id persists in `.tmp/run-id`), so the
+ * customer a previous run created genuinely exists. The auth server refuses a
+ * duplicate address and leaves the form in place, so the caller must fall back
+ * to signing in rather than treating the reused env as a broken sign-up path.
+ */
+export type SignUpOutcome = 'created' | 'already-registered';
+
 export async function signUpViaApp(
   page: Page,
   context: BrowserContext,
@@ -308,7 +319,7 @@ export async function signUpViaApp(
   firstName: string,
   lastName: string,
   password: string,
-): Promise<void> {
+): Promise<SignUpOutcome> {
   logStep(`[step] signUpViaApp: signing up ${email} at ${appURL}`);
   // A stale __Host-bff-session cookie from a previous run would skip the
   // landing page entirely (the app renders the signed-in dashboard). Clear
@@ -439,27 +450,25 @@ export async function signUpViaApp(
   }
   if (!pathResolved) {
     // The commonest cause is NOT a broken OAuth loop: it is a sign-up that the
-    // auth server REFUSED because the address already exists ("auth: sign_up
-    // email already registered"). The form then just sits there and the generic
-    // URL message sends you hunting a redirect bug that is not there. Name the
-    // real cause so a reused run id (or a re-run against an existing env) is
-    // obvious at a glance.
+    // auth server REFUSED because the address already exists. That is a NORMAL
+    // state on a reused environment (the run id persists across invocations),
+    // and the right answer is for the caller to sign in instead - so report it
+    // as an outcome rather than throwing. Any OTHER stuck URL is still an error.
     const stuck = page.url();
-    const onSignUpForm = stuck.includes('/sign-up');
-    throw new Error(
-      onSignUpForm
-        ? `signUpViaApp: still on the sign-up form after submitting ${email}. ` +
-          'That is what the auth server does when the address ALREADY EXISTS ' +
-          '(it answers "email already registered" and does not redirect). ' +
-          'A reused run id from a previous invocation produces exactly this; ' +
-          'confirm in the auth log and re-run with a fresh SENTIN8_E2E_RUN_ID.'
-        : `signUpViaApp: unexpected URL after sign-up: ${stuck}`,
-    );
+    if (stuck.includes('/sign-up')) {
+      logStep(
+        `[step] signUpViaApp: ${email} is already registered on this env - ` +
+          'the caller signs in instead',
+      );
+      return 'already-registered';
+    }
+    throw new Error(`signUpViaApp: unexpected URL after sign-up: ${stuck}`);
   }
   // Wait for the OAuth callback to complete (BFF8 → /auth/callback → app).
   await page.waitForURL((u) => !u.toString().includes('auth.'), {
     timeout: 2_000,
   });
+  return 'created';
 }
 
 /** Sign in to a tenant Auth8 from the app URL. */

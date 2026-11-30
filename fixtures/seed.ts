@@ -112,9 +112,21 @@ export async function seedLedgerCustomer(
   const byIdentity = authUserId
     ? rows.find((r) => (r.sentin8_auth_user_id ?? '') === authUserId)
     : undefined;
-  const byEmail = email
-    ? rows.find((r) => (r.email ?? '').toLowerCase() === email.toLowerCase())
-    : undefined;
+  const emailMatches = email
+    ? rows.filter((r) => (r.email ?? '').toLowerCase() === email.toLowerCase())
+    : [];
+  // Two customers with the same email in the SAME env means the seed is
+  // looking at a book it did not write to: a previous run in another env left
+  // a row, the list is env-scoped, and picking the wrong one sends a
+  // `customer_id` that the account-create authorisation can never match.
+  // Prefer the identity match (the real key), then the email, and say so.
+  const byEmail = emailMatches.length === 1 ? emailMatches[0] : undefined;
+  if (emailMatches.length > 1 && !byIdentity) {
+    logStep(
+      `[seed] ${emailMatches.length} customers share ${email} in this env - ` +
+        'resolving by auth identity only',
+    );
+  }
   const id = byIdentity?.id ?? byEmail?.id ?? '';
   expect(
     id,
@@ -334,7 +346,12 @@ export async function ensureRetailProducts(
     { product_type: 'savings_account', name: 'iBank Savings' },
     { product_type: 'credit_card', name: 'iBank Credit Card' },
   ];
-  const existing = await listProducts(request, ledgerBase, headers).catch(() => []);
+  // NOT `.catch(() => [])`. Swallowing a listing failure turns find-or-create
+  // into ALWAYS-CREATE: every run posts another iBank Checking (7 duplicates
+  // accrued on a reused env), the Products page fills with identical cards,
+  // and a click on "iBank Checking" lands on whichever copy it meets first.
+  // A catalogue we cannot read is a precondition failure, so let it throw.
+  const existing = await listProducts(request, ledgerBase, headers);
   const out: ProductSummary[] = [];
 
   for (const spec of wanted) {
@@ -466,7 +483,41 @@ export async function openAccountViaApp(
   await clickFlutterButton(page, 'Products', true);
   await page.waitForTimeout(600);
   await waitForFlutterText(page, productName, 10_000);
-  await clickFlutterButton(page, productName);
+  // Click the CARD, not the name. The name also appears inside the card's own
+  // button label (`"iBank Checking iBank Checking Currency CAD"`), so clicking
+  // by NAME text can hit a label that carries no handler and nothing happens.
+  // The product card is the only button whose accessible name starts with the
+  // product and also mentions the currency.
+  const cardClicked = await page
+    .evaluate((name: string): boolean => {
+      const els = Array.from(document.querySelectorAll('flt-semantics'));
+      const candidates = els
+        .map((el) => ({ el: el as HTMLElement, text: (el.textContent ?? '').trim() }))
+        .filter(
+          (c) =>
+            c.text.startsWith(name) &&
+            /Currency|CAD/i.test(c.text) &&
+            c.el.getAttribute('role') === 'button',
+        );
+      const target = candidates[0];
+      if (!target) return false;
+      const r = target.el.getBoundingClientRect();
+      target.el.dispatchEvent(
+        new MouseEvent('click', {
+          bubbles: true,
+          cancelable: true,
+          clientX: r.x + r.width / 2,
+          clientY: r.y + r.height / 2,
+        }),
+      );
+      return true;
+    }, productName)
+    .catch(() => false);
+  if (!cardClicked) {
+    // Fall back to the text click, which still works when the card exposes a
+    // different accessible name.
+    await clickFlutterButton(page, productName);
+  }
   await page.waitForTimeout(600);
   await waitForFlutterSemantics(page, 3_000);
   await waitForFlutterText(page, 'Open Account', 10_000);
