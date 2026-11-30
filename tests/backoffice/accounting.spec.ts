@@ -21,12 +21,41 @@ import {
   ensureRetailProducts,
   findProduct,
   openAccount,
+  openAccountViaApp,
   seedCustomerIdentity,
   seedLedgerCustomer,
 } from '../../fixtures/seed.js';
 import { tenantAuthOrigin } from '../../fixtures/tenant.js';
 import { getJson, getJsonRetrying, postJson, postJsonRetrying } from '../../fixtures/api.js';
 import { waitForFlutterText, waitForFlutterSemantics } from '../../fixtures/harness.js';
+import { customerSignIn } from '../../fixtures/sign-in.js';
+
+/**
+ * Resolve the ledger customer row for an Auth user, in the env this book uses.
+ *
+ * The app creates the row during sign-in (`ensureLedgerCustomer`); a spec that
+ * tries to guess the id from an email can pick a row from ANOTHER environment,
+ * and an account opened against it then fails row-level security. The Auth user
+ * id is the real key, and it is unique per person.
+ */
+async function resolveCustomerIdForAuthUser(
+  request: import('@playwright/test').APIRequestContext,
+  ledgerBase: string,
+  authUserId: string,
+  headers: Record<string, string>,
+): Promise<string> {
+  expect(authUserId, 'the customer session must name its Auth user').toBeTruthy();
+  const res = await getJsonRetrying(request, `${ledgerBase}/v1/customers`, headers);
+  expect(res.status, 'the customer directory must be readable').toBeLessThan(300);
+  const rows = asArray<{ id: string; sentin8_auth_user_id?: string }>(res.body);
+  const hit = rows.find((r) => (r.sentin8_auth_user_id ?? '') === authUserId);
+  expect(
+    hit,
+    `the signed-in customer's ledger row must exist in this book ` +
+      `(auth user ${authUserId}; ${rows.length} customers visible)`,
+  ).toBeTruthy();
+  return hit!.id;
+}
 
 /**
  * Navigate Bank8:Admin to one SDUI page by its hash route.
@@ -49,6 +78,26 @@ async function openSduiPage(
   // The page fetches over the network after the route changes; give the
   // semantics tree time to grow before a spec asserts on its text.
   await waitForFlutterSemantics(page, 10_000).catch(() => undefined);
+}
+
+
+/**
+ * Find an account by its nickname, from the caller's own visible book.
+ *
+ * `openAccountViaApp` is a UI journey and returns no id, so the holder-scoped
+ * list is read back with the SAME session that opened it - and that list can
+ * only contain accounts the caller legitimately holds.
+ */
+async function findAccountByNickname(
+  request: import('@playwright/test').APIRequestContext,
+  ledgerBase: string,
+  nickname: string,
+  headers: Record<string, string>,
+): Promise<string | undefined> {
+  const res = await getJsonRetrying(request, `${ledgerBase}/v1/accounts`, headers);
+  if (res.status >= 300) return undefined;
+  const rows = asArray<{ id: string; nickname?: string }>(res.body);
+  return rows.find((r) => r.nickname === nickname)?.id;
 }
 
 test.describe.configure({ mode: 'serial' });
@@ -179,6 +228,7 @@ test.describe('ACC-01..09 accounting', () => {
     async ({
     meta,
     staffContext,
+    customerContext,
   }) => {
     const admin = await openAdminSession(staffContext, meta);
     const accounting = admin.proxy('bank8-accounting');
@@ -186,22 +236,55 @@ test.describe('ACC-01..09 accounting', () => {
     const request = staffContext.request;
 
     // Make a real money movement so there is something to project.
+    //
+    // The MONEY PATH runs as ALICE, through eBank, end to end.
+    //
+    // A staff/admin token CANNOT open a customer's account:
+    // `holder:view-all` is M2M-only (Option A §8), and the accounts RLS policy
+    // deliberately refuses staff-realm writes of customer-held rows - "staff
+    // access to customer data goes through CIBA delegation". Seeding the
+    // customer and account over the admin API instead produced the whole
+    // failure class: a customer row in another environment, a 403 from the
+    // mis-matched customer_id, and a row-level security violation whose cause
+    // is the DESIGN working, not breaking. Opening the account in the app is
+    // also simply what a customer does.
     await seedCustomerIdentity(request, tenantAuthOrigin(meta), {
       email: meta.aliceEmail,
       password: Personas.alice.password!,
       firstName: Personas.alice.firstName,
       lastName: Personas.alice.lastName,
     });
-    // Every seed call is a BFF MUTATION, so it needs the CSRF header too.
+    const customerPage = await customerContext.newPage();
+    const alice = await customerSignIn(customerPage, customerContext, meta, Personas.alice);
+    // The app's `ensureLedgerCustomer` handshake provisions Alice's ledger row
+    // in THIS environment on first sign-in; give it a beat to land.
+    await customerPage.waitForTimeout(1_000);
+
+    // // The retail catalogue is STAFF-OWNED data (an operator curates it), so the
+    // operator reads AND seeds it. Alice's writes (accounts) go through the
+    // app, because a staff token cannot write customer-held rows (Option A
+    // sec.8 - staff reach customer data only through CIBA delegation).
     const seedHeaders = { Authorization: `Bearer ${admin.bffSession}`, ...admin.mutationHeaders };
-    const customerId = await seedLedgerCustomer(
-      request, ledger, 'Alice Customer', meta.aliceEmail, seedHeaders,
-    );
     await ensureRetailProducts(request, ledger, seedHeaders);
     const checking = await findProduct(request, ledger, 'iBank Checking', seedHeaders);
     const savings = await findProduct(request, ledger, 'iBank Savings', seedHeaders);
-    const from = await openAccount(request, ledger, customerId, checking.id, 'Acc Checking', seedHeaders);
-    const to = await openAccount(request, ledger, customerId, savings.id, 'Acc Savings', seedHeaders);
+
+    // Alice opens her two accounts IN THE APP - not with a staff token. The
+    // app handshake also provisions her ledger row in this environment first,
+    // which the ledger requires before a customer-originated create.
+    await openAccountViaApp(customerPage, 'iBank Checking', 'Acc Checking');
+    await openAccountViaApp(customerPage, 'iBank Savings', 'Acc Savings');
+
+    // Resolve the two accounts FROM ALICE's book: the holder-scoped list read
+    // back with her own session can only contain accounts she holds.
+    const aliceHeaders = {
+      Authorization: `Bearer ${alice.bffSession}`,
+      ...alice.mutationHeaders,
+    };
+    const from = await findAccountByNickname(request, ledger, 'Acc Checking', aliceHeaders);
+    const to = await findAccountByNickname(request, ledger, 'Acc Savings', aliceHeaders);
+    expect(from, 'Acc Checking must exist after the app opened it').toBeTruthy();
+    expect(to, 'Acc Savings must exist after the app opened it').toBeTruthy();
 
     // The projection maps a ledger instruction to GL accounts through
     // `mapping_rules`, and NOTHING seeds them (no env-init handler), so the

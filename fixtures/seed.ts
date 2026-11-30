@@ -127,7 +127,28 @@ export async function seedLedgerCustomer(
         'resolving by auth identity only',
     );
   }
-  const id = byIdentity?.id ?? byEmail?.id ?? '';
+
+  // The resolved row must belong to the book this call is WRITING to.
+  //
+  // The same person is provisioned per environment, so an email lookup can
+  // return a row from a different env. Handing that id to account-create
+  // fails with a row-level security violation, which reads like a tenancy bug
+  // rather than "wrong customer". `listCustomers` is already env-scoped (the
+  // ledger filters by the request's tenant), so a row that is NOT in that list
+  // is proof the id came from elsewhere - check membership, not the response
+  // body, which the 409 path does not populate.
+  const candidate = byIdentity?.id ?? byEmail?.id ?? '';
+  if (candidate && !rows.some((r) => r.id === candidate)) {
+    throw new Error(
+      `[seed] customer ${candidate} (${email}) is not in this environment's ` +
+        `customer list (${rows.length} visible). The seed resolved a row from ` +
+        'another env, and an account opened against it can never pass ' +
+        'row-level security. Provision the customer in THIS env - the app does ' +
+        'it on first sign-in - or seed with an identity unique to it.',
+    );
+  }
+
+  const id = candidate;
   expect(
     id,
     `ledger customer ${displayName} must be resolvable after a 409 (app may have created it: ` +
