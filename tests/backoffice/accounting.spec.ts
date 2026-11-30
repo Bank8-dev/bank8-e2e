@@ -266,7 +266,15 @@ test.describe('ACC-01..09 accounting', () => {
     const admin = await openAdminSession(staffContext, meta);
     const accounting = admin.proxy('bank8-accounting');
 
-    const tb = await getJsonRetrying(staffContext.request, `${accounting}/v1/trial-balance`);
+    // The trial balance is PERIOD-scoped (contract: `period` is a required
+    // YYYY-MM query parameter). Omitting it is a bare 400, which reads like the
+    // endpoint being broken rather than a missing argument - read the period
+    // the ACC-03/04 posting landed in.
+    const period = new Date().toISOString().slice(0, 7);
+    const tb = await getJsonRetrying(
+      staffContext.request,
+      `${accounting}/v1/trial-balance?period=${period}`,
+    );
     if (tb.status === 409) {
       // A 409 here is the designed loud failure for an imbalanced book. That
       // is a real finding, so surface it rather than treat it as a pass.
