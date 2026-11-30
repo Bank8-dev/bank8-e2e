@@ -18,6 +18,26 @@
 
 import { test, expect } from '../../fixtures/strict.js';
 import { Personas, logStep } from '../../fixtures/index.js';
+import { waitForFlutterText, waitForFlutterSemantics } from '../../fixtures/harness.js';
+
+/**
+ * Navigate Bank8:Admin to one SDUI page by its hash route.
+ *
+ * The admin shell reads the route from `window.location.hash` and re-renders
+ * on `hashchange` (admin_shell.dart), the same idiom the lifecycle spec proves
+ * against the ledger pages. The SDUI page then fetches `/v1/admin/ui/{page}`
+ * for the layout and `/v1/admin{data_endpoint}` for each table's rows.
+ */
+async function openSduiPage(
+  page: import('@playwright/test').Page,
+  route: string,
+): Promise<void> {
+  await page.evaluate((r: string) => {
+    window.location.hash = `#${r}`;
+    window.dispatchEvent(new Event('hashchange'));
+  }, route);
+  await waitForFlutterSemantics(page, 10_000).catch(() => undefined);
+}
 import { openAdminSession, warmServiceViaBff } from '../../fixtures/admin-session.js';
 import {
   ensureRetailProducts,
@@ -69,6 +89,7 @@ let adminHeaders: Record<string, string> = {};
 
 interface Office {
   id: string;
+  code?: string;
   name?: string;
   hierarchy?: string;
   status?: string;
@@ -205,6 +226,20 @@ test.describe('BRN-01..19 branch cash control', () => {
       tellerRows.some((t) => t.id === tellerId || t.office_id === officeId),
       'a teller must be bound to the office',
     ).toBe(true);
+
+    // ── The office tree as an OPERATOR sees it ──────────────────────────
+    // The Offices SDUI page lists rows from `/v1/admin/offices`, so asserting
+    // the office on screen proves the widget definition, the admin data
+    // endpoint and the proxy session all work together. The code comes from
+    // the API's own listing (seeded or created), never a literal.
+    const visibleOffice = rows.find((o) => o.id === officeId);
+    expect(visibleOffice, 'the office under test must be in the listing').toBeTruthy();
+    const visibleCode = visibleOffice?.code ?? visibleOffice?.name ?? '';
+    expect(visibleCode, 'the office must carry a code or name to show').toBeTruthy();
+    await openSduiPage(admin.page, '/branch/offices');
+    await waitForFlutterText(admin.page, 'Offices', 20_000);
+    await waitForFlutterText(admin.page, visibleCode, 20_000);
+    logStep(`[BRN-01] the Offices page renders ${visibleCode}`);
 
     await admin.close();
   });

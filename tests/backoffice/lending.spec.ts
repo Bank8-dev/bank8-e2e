@@ -16,6 +16,26 @@
 
 import { test, expect } from '../../fixtures/strict.js';
 import { Personas, logStep } from '../../fixtures/index.js';
+import { waitForFlutterText, waitForFlutterSemantics } from '../../fixtures/harness.js';
+
+/**
+ * Navigate Bank8:Admin to one SDUI page by its hash route.
+ *
+ * The admin shell reads the route from `window.location.hash` and re-renders
+ * on `hashchange` (admin_shell.dart), the same idiom the lifecycle spec proves
+ * against the ledger pages. The SDUI page then fetches `/v1/admin/ui/{page}`
+ * for the layout and `/v1/admin{data_endpoint}` for each table's rows.
+ */
+async function openSduiPage(
+  page: import('@playwright/test').Page,
+  route: string,
+): Promise<void> {
+  await page.evaluate((r: string) => {
+    window.location.hash = `#${r}`;
+    window.dispatchEvent(new Event('hashchange'));
+  }, route);
+  await waitForFlutterSemantics(page, 10_000).catch(() => undefined);
+}
 import { openAdminSession } from '../../fixtures/admin-session.js';
 import {
   ensureRetailProducts,
@@ -332,6 +352,18 @@ test.describe('LND-02..11 lending origination and servicing', () => {
       allocation,
       'a repayment must persist how it was allocated (penalty/fee/interest/principal)',
     ).toBeTruthy();
+
+    // ── The loan book as an OPERATOR sees it ────────────────────────────
+    // The Loans SDUI page lists rows from `/v1/admin/loans`, so asserting the
+    // loan id on screen proves the widget definition, the admin data endpoint
+    // and the proxy session all work. A loan that exists only in the API is
+    // not a loan an operator can service.
+    expect(loanId, 'the loan must have an id').toBeTruthy();
+    const visibleLoanId = String(loanId);
+    await openSduiPage(admin.page, '/lending/loans');
+    await waitForFlutterText(admin.page, 'Loans', 20_000);
+    await waitForFlutterText(admin.page, visibleLoanId, 20_000);
+    logStep(`[LND-09] the Loans page renders ${visibleLoanId}`);
 
     await admin.close();
   });
