@@ -568,7 +568,16 @@ export async function openAccountViaApp(
 
   // Click and CONFIRM. The submit is a form post; if the click lands while the
   // form is still laying out it is dropped with no error, which looks like a
-  // dead button. Retry until the app's own success message appears.
+  // dead button.
+  //
+  // The success signal is the app NAVIGATING BACK (the detail page pops after
+  // the create; see product_detail_page.dart - a SnackBar is shown then
+  // Navigator.pop). A SnackBar frequently has no semantics node in the
+  // CanvasKit tree, so waiting for its text makes the confirmation flaky even
+  // when the account was really opened: the POST returns 200 and the form
+  // disappears, and this loop kept re-clicking a button that was no longer
+  // mounted. Treat "form gone" (no Open Account submit button AND no nickname
+  // field) as success, and fall back to the toast text when it IS visible.
   const deadline = Date.now() + 30_000;
   while (Date.now() < deadline) {
     await clickFlutterButton(page, 'Open Account', true, 4_000).catch(() => undefined);
@@ -576,7 +585,14 @@ export async function openAccountViaApp(
       await page.waitForTimeout(500);
       const text = (await getFlutterTexts(page).catch(() => [] as string[])).join(' ');
       if (text.includes('Account opened successfully')) {
-        logStep(`[seed] account '${nickname}' opened via the app`);
+        logStep(`[seed] account '${nickname}' opened via the app (toast)`);
+        return;
+      }
+      // Form gone: the app popped the detail page. The create succeeded.
+      const formGone = !text.includes('Account Name (Nickname)');
+      const productsVisible = text.includes('Browse and open');
+      if (formGone && productsVisible) {
+        logStep(`[seed] account '${nickname}' opened via the app (form dismissed)`);
         return;
       }
     }

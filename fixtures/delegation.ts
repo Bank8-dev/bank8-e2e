@@ -67,6 +67,8 @@ export interface StartDelegationOptions {
   flow?: DelegationFlow;
   scope?: string;
   reason?: string;
+  /** Requested CIBA lifetime (seconds) - the OP caps it at its default. */
+  requestedExpiry?: number;
 }
 
 /**
@@ -90,6 +92,9 @@ export async function startDelegation(
     binding_message: opts.bindingMessage,
     login_hint: opts.loginHint,
     reason: opts.reason ?? 'e2e teller session',
+    ...(opts.requestedExpiry !== undefined
+      ? { requested_expiry: opts.requestedExpiry }
+      : {}),
   });
   if (res.status >= 300) {
     throw new Error(
