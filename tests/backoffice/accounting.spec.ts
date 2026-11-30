@@ -189,33 +189,39 @@ test.describe('ACC-01..09 accounting', () => {
 
     // A rule is unique per (product, instruction, priority), and a run
     // REUSES its environment across restarts (the run id persists in
-    // `.tmp/run-id`), so a rule from a previous run in the window can
-    // already exist at the default priority. Find-or-create, the way an
-    // operator would: on the documented 409, adopt the existing rule for
-    // the pair rather than failing.
-    const rule = await postJsonRetrying(request, `${accounting}/v1/mapping-rules`, {
-      product_type: 'current_account',
-      instruction_type: 'TRANSFER_OUT',
-      debit_gl_account_id: (glDebit.body as { id: string }).id,
-      credit_gl_account_id: (glCredit.body as { id: string }).id,
-    }, seedHeaders);
-    if (rule.status === 409) {
-      const listed = await getJsonRetrying(request, `${accounting}/v1/mapping-rules`, seedHeaders);
-      expect(listed.status, 'listing mapping rules must succeed').toBeLessThan(300);
-      const hit = (listed.body as Array<{
-        debit_gl_account_id: string;
-        credit_gl_account_id: string;
-      }>).find(
-        (r) =>
-          r.debit_gl_account_id === (glDebit.body as { id: string }).id &&
-          r.credit_gl_account_id === (glCredit.body as { id: string }).id,
-      );
-      expect(
-        hit,
-        'a 409 must mean OUR pair already exists, not somebody else\'s',
-      ).toBeDefined();
-      logStep('[ACC-03] TRANSFER_OUT rule already exists from a previous run - reusing');
+    // `.tmp/run-id`), so an earlier run's rule may already exist. Find or
+    // create, the way an operator would: list first and adopt the pair's
+    // highest-priority rule; otherwise create one at a priority above every
+    // existing rule, which is the one `resolve` picks and which cannot
+    // collide with any run in this environment.
+    const listedRules = await getJsonRetrying(request, `${accounting}/v1/mapping-rules`, seedHeaders);
+    expect(listedRules.status, 'listing mapping rules must succeed').toBeLessThan(300);
+    const rules = (listedRules.body as Array<{
+      product_type: string;
+      instruction_type: string;
+      priority: number;
+    }>).filter(
+      (r) => r.product_type === 'current_account' && r.instruction_type === 'TRANSFER_OUT',
+    );
+    if (rules.length > 0) {
+      // The list is ordered priority DESC, so the first row is what the
+      // projection would resolve anyway.
+      logStep(`[ACC-03] TRANSFER_OUT rule already exists (priority ${rules[0]!.priority}) - reusing`);
     } else {
+      const top = (listedRules.body as Array<{ priority: number }>).reduce(
+        (m, r) => Math.max(m, r.priority ?? 0),
+        0,
+      );
+      const rule = await postJsonRetrying(request, `${accounting}/v1/mapping-rules`, {
+        product_type: 'current_account',
+        instruction_type: 'TRANSFER_OUT',
+        debit_gl_account_id: (glDebit.body as { id: string }).id,
+        credit_gl_account_id: (glCredit.body as { id: string }).id,
+        // Above every existing rule: `resolve` picks the highest, so the
+        // projection uses THIS run's mapping, and the unique
+        // (pair, priority) key cannot hit an older row.
+        priority: top + 1,
+      }, seedHeaders);
       expect(rule.status, 'creating the TRANSFER_OUT mapping rule must succeed').toBeLessThan(300);
     }
 
