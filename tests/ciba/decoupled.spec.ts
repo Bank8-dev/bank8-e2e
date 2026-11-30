@@ -417,13 +417,23 @@ test.describe('decoupled-device delegation', () => {
     const token = await pollUntilToken(teller.request, bff, delegation);
     expect(token.length).toBeGreaterThan(20);
 
-    // Kill the customer's Auth session server-side.
-    const logout = await request.post(`${tenantAuthOrigin(meta)}/oauth/backchannel-logout`, {
-      data: { session: auth.session },
-      headers: auth.csrfHeaders,
+    // Kill the customer's Auth session by the route a CUSTOMER actually has:
+    // RP-initiated logout (`GET /oauth/logout`) with their own session. The
+    // back-channel-logout endpoint is the OP->RP fan-out trigger and is
+    // admin-scoped by design (sentin8:auth:admin), so a customer token there
+    // is refused 401 - correct, but it never ends the session the assertion
+    // is about.
+    // No `post_logout_redirect_uri`: that is the session-scoped logout path,
+    // which REVOKES the session record server-side (a landing target is
+    // validated against the client's registered URIs and, when refused,
+    // renders the error page without revoking). The assertion below reads the
+    // session by bearer, so the record must be gone.
+    const logout = await request.get(`${tenantAuthOrigin(meta)}/oauth/logout`, {
+      headers: { Authorization: `Bearer ${auth.session}`, ...auth.csrfHeaders },
       failOnStatusCode: false,
+      maxRedirects: 0,
     });
-    logStep(`[CIB-08] backchannel-logout answered ${logout.status()}`);
+    logStep(`[CIB-08] RP-initiated logout answered ${logout.status()}`);
 
     // The customer's OWN session must be gone: a subsequent session read at
     // Auth cannot describe an active session for that token.
@@ -446,9 +456,19 @@ test.describe('decoupled-device delegation', () => {
       failOnStatusCode: false,
     });
     if (res.ok()) {
-      const body = (await res.json()) as { data?: unknown[] };
+      // The ledger list endpoint answers with the BARE array; the envelope
+      // shapes ({data:[...]}, {data:{accounts:[...]}}) are accepted too so a
+      // proxy change never turns a real read into a silent zero.
+      const body = (await res.json().catch(() => undefined)) as unknown;
+      const unwrap = (v: unknown): unknown[] => {
+        if (Array.isArray(v)) return v;
+        const data = (v as { data?: unknown })?.data;
+        if (Array.isArray(data)) return data;
+        const nested = (data as { accounts?: unknown })?.accounts;
+        return Array.isArray(nested) ? nested : [];
+      };
       expect(
-        Array.isArray(body.data) ? body.data.length : 0,
+        unwrap(body).length,
         'a read after logout must either fail or return real data, never a silent empty success',
       ).toBeGreaterThan(0);
     } else {

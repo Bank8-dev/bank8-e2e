@@ -85,7 +85,11 @@ export async function startDelegation(
   bffBase: string,
   opts: StartDelegationOptions,
 ): Promise<Delegation> {
-  const res = await postJson(request, `${bffBase}/delegate/start`, {
+  // A brand-new run env mints the customer auth's TLS certificate on the
+  // FIRST connection; the BFF's bc-authorize call can lose that race and
+  // answer 502 "error sending request". Retry ONLY that transport shape - a
+  // validation or scope failure is never retried.
+  let res = await postJson(request, `${bffBase}/delegate/start`, {
     customer_id: opts.customerId,
     flow: opts.flow ?? 'assisted_login',
     scope: opts.scope ?? TELLER_DELEGATION_SCOPE,
@@ -96,6 +100,23 @@ export async function startDelegation(
       ? { requested_expiry: opts.requestedExpiry }
       : {}),
   });
+  for (let attempt = 0; attempt < 3 && res.status === 502; attempt++) {
+    const detail = JSON.stringify(res.body ?? '');
+    if (!/error sending request|connection|tls|certificate/i.test(detail)) break;
+    logStep(`[delegation] bc-authorize transport race (attempt ${attempt + 1}) - retrying`);
+    await new Promise((r) => setTimeout(r, 2_000));
+    res = await postJson(request, `${bffBase}/delegate/start`, {
+      customer_id: opts.customerId,
+      flow: opts.flow ?? 'assisted_login',
+      scope: opts.scope ?? TELLER_DELEGATION_SCOPE,
+      binding_message: opts.bindingMessage,
+      login_hint: opts.loginHint,
+      reason: opts.reason ?? 'e2e teller session',
+      ...(opts.requestedExpiry !== undefined
+        ? { requested_expiry: opts.requestedExpiry }
+        : {}),
+    });
+  }
   if (res.status >= 300) {
     throw new Error(
       `POST /delegate/start failed with HTTP ${res.status}: ` +
