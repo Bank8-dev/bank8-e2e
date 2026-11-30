@@ -39,13 +39,12 @@ async function openSduiPage(
 import { openAdminSession } from '../../fixtures/admin-session.js';
 import {
   ensureRetailProducts,
-  findProduct,
-  openAccount,
+  openAccountViaApp,
   seedCustomerIdentity,
-  seedLedgerCustomer,
 } from '../../fixtures/seed.js';
-import { tenantAuthOrigin } from '../../fixtures/tenant.js';
+import { bffOrigin, tenantAuthOrigin } from '../../fixtures/tenant.js';
 import { getJson, postJson } from '../../fixtures/api.js';
+import { customerSignIn } from '../../fixtures/sign-in.js';
 
 test.describe.configure({ mode: 'serial' });
 
@@ -90,7 +89,7 @@ test.describe('LND-02..11 lending origination and servicing', () => {
   let productVersionId = '';
   let loanProductId = '';
 
-  test.beforeAll(async ({ meta, staffContext }) => {
+  test.beforeAll(async ({ meta, staffContext, customerContext }) => {
     const admin = await openAdminSession(staffContext, meta);
     const request = staffContext.request;
     const ledger = admin.proxy('bank8-ledger');
@@ -104,26 +103,24 @@ test.describe('LND-02..11 lending origination and servicing', () => {
       firstName: Personas.alice.firstName,
       lastName: Personas.alice.lastName,
     });
-    customerId = await seedLedgerCustomer(
-      request,
-      ledger,
-      'Alice Customer',
-      meta.aliceEmail,
-      adminHeaders,
-    );
-    // The borrower needs a funding account for disbursement and repayment.
-    await ensureRetailProducts(request, ledger, adminHeaders);
-    const checking = await findProduct(request, ledger, 'iBank Checking', adminHeaders);
-    depositAccountId = await openAccount(
-      request,
-      ledger,
-      customerId,
-      checking.id,
-      'Lending Checking',
-      adminHeaders,
-    );
 
-    // A SECOND account for the loan's own position.
+    // The borrower's accounts are CUSTOMER-HELD, so they must be opened IN THE
+    // APP, as the customer. A staff/admin token cannot create a customer-held
+    // account: the ledger refuses it with
+    // `403 no customers row linked to your auth user` (staff reach customer
+    // data only through CIBA delegation, Option A sec.8). The app's
+    // `ensureLedgerCustomer` handshake links Alice's Auth identity in THIS
+    // environment first, which is what the ledger requires (verified
+    // 2026-11-30: the admin-API seed answered that exact 403).
+    const customerPage = await customerContext.newPage();
+    const alice = await customerSignIn(customerPage, customerContext, meta, Personas.alice);
+    await customerPage.waitForTimeout(1_000);
+
+    // The retail catalogue is STAFF-OWNED data, so the operator seeds it.
+    await ensureRetailProducts(request, ledger, adminHeaders);
+
+    // A funding account for disbursement and repayment, plus a SECOND account
+    // for the loan's own position.
     //
     // Disbursement debits the loan account and credits the target, so binding
     // the loan to the SAME account it pays out to produces a self-cancelling
@@ -132,15 +129,29 @@ test.describe('LND-02..11 lending origination and servicing', () => {
     //    same position - it books a transaction that moves nothing"
     // In production the loan position is its own liability account; this is the
     // e2e equivalent.
-    const savings = await findProduct(request, ledger, 'iBank Savings', adminHeaders);
-    loanAccountId = await openAccount(
-      request,
-      ledger,
-      customerId,
-      savings.id,
-      'Lending Loan Position',
-      adminHeaders,
+    await openAccountViaApp(customerPage, 'iBank Checking', 'Lending Checking');
+    await openAccountViaApp(customerPage, 'iBank Savings', 'Lending Loan Position');
+
+    // Resolve ids from ALICE's book, through the eBank BFF her session is bound
+    // to (an admin-BFF read with her session is refused).
+    const aliceLedger = `${bffOrigin(meta.ebankHostname)}/proxy/bank8-ledger`;
+    const aliceHeaders = {
+      Authorization: `Bearer ${alice.bffSession}`,
+      ...alice.mutationHeaders,
+    };
+    const accountsRes = await getJson(request, `${aliceLedger}/v1/accounts`, aliceHeaders);
+    expect(accountsRes.status, 'Alice\'s accounts must be readable').toBeLessThan(300);
+    const accounts = asArray<{ id: string; nickname?: string; customer_id?: string }>(
+      accountsRes.body,
     );
+    depositAccountId = accounts.find((a) => a.nickname === 'Lending Checking')?.id ?? '';
+    loanAccountId = accounts.find((a) => a.nickname === 'Lending Loan Position')?.id ?? '';
+    expect(depositAccountId, 'the app must have opened Lending Checking').toBeTruthy();
+    expect(loanAccountId, 'the app must have opened Lending Loan Position').toBeTruthy();
+    // The borrower id the lending service books against is the account's holder.
+    customerId = accounts.find((a) => a.nickname === 'Lending Checking')?.customer_id ?? '';
+    expect(customerId, 'the opened account must name its ledger holder').toBeTruthy();
+    await customerPage.close();
 
     // Create our OWN loan product + version.
     //
@@ -453,4 +464,13 @@ function extractPeriods(body: unknown): Array<{ principal_due: string | number }
     ((root.data as { periods?: unknown[] })?.periods ?? []) ??
     [];
   return (periods as Array<{ principal_due: string | number }>) ?? [];
+}
+
+/** Normalise the several list envelopes the services return. */
+function asArray<T>(body: unknown): T[] {
+  if (Array.isArray(body)) return body as T[];
+  const root = body as { data?: unknown; items?: unknown };
+  if (Array.isArray(root?.data)) return root.data as T[];
+  if (Array.isArray(root?.items)) return root.items as T[];
+  return [];
 }

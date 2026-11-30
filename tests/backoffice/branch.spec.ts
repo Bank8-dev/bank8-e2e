@@ -41,13 +41,12 @@ async function openSduiPage(
 import { openAdminSession, warmServiceViaBff } from '../../fixtures/admin-session.js';
 import {
   ensureRetailProducts,
-  findProduct,
-  openAccount,
+  openAccountViaApp,
   seedCustomerIdentity,
-  seedLedgerCustomer,
 } from '../../fixtures/seed.js';
-import { tenantAuthOrigin } from '../../fixtures/tenant.js';
+import { bffOrigin, tenantAuthOrigin } from '../../fixtures/tenant.js';
 import { getJson, postJson } from '../../fixtures/api.js';
+import { customerSignIn } from '../../fixtures/sign-in.js';
 
 test.describe.configure({ mode: 'serial' });
 
@@ -108,7 +107,7 @@ test.describe('BRN-01..19 branch cash control', () => {
   let drawerAccountId = '';
   let customerAccountId = '';
 
-  test.beforeAll(async ({ meta, staffContext }) => {
+  test.beforeAll(async ({ meta, staffContext, customerContext }) => {
     const admin = await openAdminSession(staffContext, meta);
     const request = staffContext.request;
     const branch = admin.proxy('bank8-branch');
@@ -176,22 +175,47 @@ test.describe('BRN-01..19 branch cash control', () => {
     }
 
     // A customer account to be the counterparty of cash movements.
+    //
+    // Open it IN THE APP, as the customer. A staff/admin token cannot create a
+    // customer-held account: the ledger refuses it with
+    // `403 no customers row linked to your auth user`, because staff access to
+    // customer data is meant to go through CIBA delegation (Option A sec.8) and
+    // opening an account is a customer journey anyway. The app's
+    // `ensureLedgerCustomer` handshake links Alice's Auth identity in THIS
+    // environment first, which is what the ledger requires (verified
+    // 2026-11-30: the admin-API seed answered that exact 403).
     await seedCustomerIdentity(request, tenantAuthOrigin(meta), {
       email: meta.aliceEmail,
       password: Personas.alice.password!,
       firstName: Personas.alice.firstName,
       lastName: Personas.alice.lastName,
     });
-    // Seed calls are BFF MUTATIONS: without `x-bff-csrf` they answer 403
-    // "CSRF token mismatch", which reads like a branch authorization bug.
-    const customerId = await seedLedgerCustomer(
-      request, ledger, 'Alice Customer', meta.aliceEmail, adminHeaders,
-    );
+    const customerPage = await customerContext.newPage();
+    const alice = await customerSignIn(customerPage, customerContext, meta, Personas.alice);
+    // The app's `ensureLedgerCustomer` handshake provisions Alice's ledger row
+    // in THIS environment on first sign-in; give it a beat to land.
+    await customerPage.waitForTimeout(1_000);
+
+    // The retail catalogue is STAFF-OWNED data, so the operator seeds it.
     await ensureRetailProducts(request, ledger, adminHeaders);
-    const product = await findProduct(request, ledger, 'iBank Checking', adminHeaders);
-    customerAccountId = await openAccount(
-      request, ledger, customerId, product.id, 'Branch Checking', adminHeaders,
-    );
+    // Alice opens her counterparty account through the app.
+    await openAccountViaApp(customerPage, 'iBank Checking', 'Branch Checking');
+
+    // Resolve the account id from ALICE's book, through the eBank BFF her
+    // session is bound to (an admin-BFF read with her session is refused).
+    const aliceLedger = `${bffOrigin(meta.ebankHostname)}/proxy/bank8-ledger`;
+    const aliceHeaders = {
+      Authorization: `Bearer ${alice.bffSession}`,
+      ...alice.mutationHeaders,
+    };
+    const accountsRes = await getJson(request, `${aliceLedger}/v1/accounts`, aliceHeaders);
+    expect(accountsRes.status, 'Alice\'s accounts must be readable').toBeLessThan(300);
+    customerAccountId =
+      asArray<{ id: string; nickname?: string }>(accountsRes.body).find(
+        (a) => a.nickname === 'Branch Checking',
+      )?.id ?? '';
+    expect(customerAccountId, 'the app must have opened Branch Checking').toBeTruthy();
+    await customerPage.close();
 
     await admin.close();
   });

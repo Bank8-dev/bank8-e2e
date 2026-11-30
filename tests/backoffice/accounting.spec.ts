@@ -25,7 +25,10 @@ import {
   seedCustomerIdentity,
   seedLedgerCustomer,
 } from '../../fixtures/seed.js';
-import { tenantAuthOrigin } from '../../fixtures/tenant.js';
+import {
+  bffOrigin,
+  tenantAuthOrigin,
+} from '../../fixtures/tenant.js';
 import { getJson, getJsonRetrying, postJson, postJsonRetrying } from '../../fixtures/api.js';
 import { waitForFlutterText, waitForFlutterSemantics } from '../../fixtures/harness.js';
 import { customerSignIn } from '../../fixtures/sign-in.js';
@@ -277,12 +280,21 @@ test.describe('ACC-01..09 accounting', () => {
 
     // Resolve the two accounts FROM ALICE's book: the holder-scoped list read
     // back with her own session can only contain accounts she holds.
+    //
+    // CRITICAL: read through the BFF her session is bound to (the eBank BFF),
+    // NOT the admin console's `admin.proxy()`. A bff-session is bound to the
+    // application instance that issued it, so an eBank session presented to
+    // the admin BFF is refused with `401 session not valid for this
+    // application`, and every nickname lookup returned undefined even though
+    // the accounts existed (verified 2026-11-30: Acc Checking/Acc Savings were
+    // committed under Alice's env).
+    const aliceLedger = `${bffOrigin(meta.ebankHostname)}/proxy/bank8-ledger`;
     const aliceHeaders = {
       Authorization: `Bearer ${alice.bffSession}`,
       ...alice.mutationHeaders,
     };
-    const from = await findAccountByNickname(request, ledger, 'Acc Checking', aliceHeaders);
-    const to = await findAccountByNickname(request, ledger, 'Acc Savings', aliceHeaders);
+    const from = await findAccountByNickname(request, aliceLedger, 'Acc Checking', aliceHeaders);
+    const to = await findAccountByNickname(request, aliceLedger, 'Acc Savings', aliceHeaders);
     expect(from, 'Acc Checking must exist after the app opened it').toBeTruthy();
     expect(to, 'Acc Savings must exist after the app opened it').toBeTruthy();
 

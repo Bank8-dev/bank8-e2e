@@ -384,7 +384,12 @@ test.describe('Bank8 Lifecycle - Admin + eBank + eTeller (bank8 apps + services 
 
     for (const p of products) {
       let createClicked = false;
-      for (let attempt = 0; attempt < 3; attempt++) {
+      // The products SDUI page is fetched live from the ledger. The ledger
+      // re-runs its env-init internal-account seed whenever the env's service
+      // set is re-put (every e2e run does this in globalSetup), and during that
+      // window `/v1/admin/ui/products` answers 502 for ~40s. Ride it out rather
+      // than failing on a warming backend.
+      for (let attempt = 0; attempt < 8; attempt++) {
         try {
           await waitForFlutterText(page, 'Create Product', 2_000);
           await clickFlutterButton(page, 'Create Product');
@@ -401,11 +406,11 @@ test.describe('Bank8 Lifecycle - Admin + eBank + eTeller (bank8 apps + services 
             .catch(() => '');
           if (/upstream error|error sending request/i.test(body)) {
             logStep(
-              `[lifecycle] 1 step: ledger upstream was cold (attempt ${attempt + 1}/3) - waiting for it`,
+              `[lifecycle] 1 step: ledger upstream was cold (attempt ${attempt + 1}/8) - waiting for it`,
             );
             await page.waitForTimeout(4_000);
           }
-          logStep(`[lifecycle] 1 step: Create Product not found (attempt ${attempt + 1}/3) - re-navigating via hash`);
+          logStep(`[lifecycle] 1 step: Create Product not found (attempt ${attempt + 1}/8) - re-navigating via hash`);
           await page.evaluate(() => {
             history.replaceState(null, '', '#/ledger/products');
             window.dispatchEvent(new Event('hashchange'));
@@ -426,19 +431,41 @@ test.describe('Bank8 Lifecycle - Admin + eBank + eTeller (bank8 apps + services 
         }
       }
       if (!createClicked) {
-        throw new Error('Could not find "Create Product" button in Bank8:Admin after 3 attempts');
+        throw new Error('Could not find "Create Product" button in Bank8:Admin after 8 attempts');
       }
 
       // Wait for the product type selection page.
       let typeSelected = false;
-      for (let attempt = 0; attempt < 3; attempt++) {
+      for (let attempt = 0; attempt < 4; attempt++) {
         try {
           await waitForFlutterText(page, 'Select Product Type', 2_000);
           typeSelected = true;
           break;
         } catch {
-          logStep(`[lifecycle] 1 step: Select Product Type not found (attempt ${attempt + 1}/3) - retrying`);
-          await page.waitForTimeout(1000);
+          // The products/new SDUI definition is fetched live; a cold ledger
+          // answers `upstream error: error sending request` and the page shows
+          // that instead of the type selector. Re-trigger the fetch (leaving
+          // and re-entering the route) after a short wait rather than treating
+          // a warming backend as a missing page.
+          const body = await page
+            .evaluate((): string => document.body.innerText || '')
+            .catch(() => '');
+          if (/upstream error|error sending request/i.test(body)) {
+            logStep(
+              `[lifecycle] 1 step: products/new upstream was cold (attempt ${attempt + 1}) - re-fetching`,
+            );
+            await page.waitForTimeout(4_000);
+            await page.evaluate(() => {
+              history.replaceState(null, '', '#/ledger/products');
+              window.dispatchEvent(new Event('hashchange'));
+            });
+            await page.waitForTimeout(1_500);
+            await clickFlutterButton(page, 'Create Product').catch(() => undefined);
+            await page.waitForTimeout(1_000);
+          } else {
+            logStep(`[lifecycle] 1 step: Select Product Type not found (attempt ${attempt + 1}/4) - retrying`);
+            await page.waitForTimeout(1000);
+          }
         }
       }
       if (!typeSelected) throw new Error('Could not find "Select Product Type" page');
@@ -543,13 +570,33 @@ test.describe('Bank8 Lifecycle - Admin + eBank + eTeller (bank8 apps + services 
           productListed = true;
           break;
         }
-        logStep(`[lifecycle] 1 step: product "${p.name}" not listed yet (attempt ${attempt + 1}/3) - reloading page`);
-        await page.evaluate(() => {
-          history.replaceState(null, '', '#/ledger/products');
-        });
-        await page.reload({ waitUntil: 'domcontentloaded' });
-        await waitForFlutterSemantics(page, 4_000);
-        await page.waitForTimeout(1000);
+        if (attempt > 0) {
+          logStep(`[lifecycle] 1 step: product "${p.name}" not listed yet (attempt ${attempt + 1}/3) - reloading page`);
+          await page.evaluate(() => {
+            history.replaceState(null, '', '#/ledger/products');
+          });
+          await page.reload({ waitUntil: 'domcontentloaded' });
+          await waitForFlutterSemantics(page, 4_000);
+          // A RELOAD can cold-boot to Overview instead of the hashed route
+          // (the app applies the hash after mount), so re-assert the route and
+          // let the list fetch settle. Without this the check reads the
+          // Overview dashboard, which never contains product names, and the
+          // product is reported "not created" though it is on the book.
+          await page.evaluate(() => {
+            window.location.hash = '#/ledger/products';
+            window.dispatchEvent(new Event('hashchange'));
+          });
+        }
+        // Poll for the name (the products fetch is async after a cold boot).
+        for (let settle = 0; settle < 10; settle++) {
+          await page.waitForTimeout(500);
+          lastListTexts = await getFlutterTexts(page);
+          if (lastListTexts.some((t) => t.includes(p.name))) {
+            productListed = true;
+            break;
+          }
+        }
+        if (productListed) break;
       }
       if (!productListed) {
         throw new Error(

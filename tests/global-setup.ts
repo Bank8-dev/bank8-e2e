@@ -256,9 +256,17 @@ export async function globalSetup(): Promise<void> {
     envId: string,
     name: string,
     authUrl?: string,
+    allowSignup = false,
   ): Promise<string> {
     const body: Record<string, unknown> = { listing_id: listingId(slug), instance_name: name };
     if (authUrl) body.auth_url = authUrl;
+    // `allow_signup` DEFAULTS TO FALSE on `/v1/app/setup` (a deliberate
+    // security default: most instances are employee surfaces). The eBank
+    // customer app is the one exception - the lifecycle suite signs a NEW
+    // customer up through the app's Sign Up flow, which is only rendered when
+    // this is true. Without opting in, the landing page offers Sign In only and
+    // step 2 fails with "Could not click Sign Up".
+    if (allowSignup) body.allow_signup = true;
     const resp = await cliCall('app', 'POST', '/v1/app/setup', body, envId);
     // IDEMPOTENT: re-running the same run id hits "instance already exists",
     // which the app service reports as 409 OR as a 500 wrapping the unique
@@ -296,7 +304,7 @@ export async function globalSetup(): Promise<void> {
   }
 
   const staffAuthUrl = `https://auth.staff.${ibankOrgDomain}`;
-  const ebankHostname = await installApp('bank8-ebank', ibankEnvId, 'eBank');
+  const ebankHostname = await installApp('bank8-ebank', ibankEnvId, 'eBank', undefined, true);
   const etellerHostname = await installApp('bank8-eteller', ibankEnvId, 'eTeller', staffAuthUrl);
   const adminAppHostname = await installApp('bank8-admin', ibankEnvId, 'Bank8 Admin', staffAuthUrl);
 

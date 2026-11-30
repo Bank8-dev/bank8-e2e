@@ -1326,6 +1326,17 @@ export async function typeFlutterField(page: Page, label: string, value: string)
  * would otherwise fail.  After focus, Flutter creates a real
  * `<input>` element that receives the keyboard events.
  *
+ * STALE-EDITING-HOST TRAP (observed 2026-11-30, accounting ACC-03/04):
+ * when a form pops, Flutter leaves the previous form's editing host
+ * (`<input class="transparentTextEditing">`) in the DOM, detached from
+ * the visible UI and positioned off-screen. It still matches
+ * `getByRole('textbox')`, and because it sits FIRST in DOM order it
+ * becomes index 0, so `nth(0)` resolved to the ghost and the click was
+ * refused with "Element is outside of the viewport" - while the field
+ * the user actually sees was empty and untouched. Index over the
+ * VISIBLE (non-zero-size, partly on-screen) inputs only, so ghost hosts
+ * from a previous screen cannot shift the index.
+ *
  * @param submit  If true, press Enter after typing.  The create
  *   form's scope/description inputs are committed on submit.
  */
@@ -1341,9 +1352,22 @@ export async function typeFlutterFieldByIndex(
   while (Date.now() < deadline) {
     lastError = null;
     try {
-      // Wait for the textbox at the given index to exist.
-      const textbox = page.getByRole('textbox').nth(index);
-      if ((await textbox.count()) > 0) {
+      // Resolve the index over VISIBLE textboxes only: skip detached
+      // editing hosts left behind by a previous form (zero size or wholly
+      // outside the viewport). Return the DOM node itself so the caller
+      // does not re-index through a filter that could drift.
+      const handle = await page.evaluateHandle((idx: number) => {
+        const boxes = Array.from(document.querySelectorAll('input, textarea')).filter((el) => {
+          const type = (el as HTMLInputElement).getAttribute('type') ?? 'text';
+          if (type === 'submit' || type === 'button' || type === 'hidden') return false;
+          const r = (el as HTMLElement).getBoundingClientRect();
+          if (r.width === 0 && r.height === 0) return false;
+          return r.bottom > 0 && r.top < window.innerHeight && r.right > 0 && r.left < window.innerWidth;
+        });
+        return boxes[idx] ?? null;
+      }, index);
+      const textbox = handle.asElement();
+      if (textbox) {
         await textbox.click({ force: true });
         await page.waitForTimeout(150);
         // Clear and type the new value using the same paste-like
@@ -1648,9 +1672,14 @@ export async function scrollFlutterTextboxIntoView(
   const deadline = Date.now() + 2_000;
   while (Date.now() < deadline) {
     const visible = await page.evaluate((idx: number) => {
-      const textboxes = document.querySelectorAll(
-        'flt-semantics[role="textbox"], input, textarea',
-      );
+      // Same visible-only indexing as typeFlutterFieldByIndex: a detached
+      // editing host from a previous screen must not shift the index.
+      const textboxes = Array.from(
+        document.querySelectorAll('flt-semantics[role="textbox"], input, textarea'),
+      ).filter((el) => {
+        const r = (el as HTMLElement).getBoundingClientRect();
+        return r.width !== 0 || r.height !== 0;
+      });
       if (idx >= textboxes.length) return false;
       const el = textboxes[idx] as HTMLElement;
       const r = el.getBoundingClientRect();
