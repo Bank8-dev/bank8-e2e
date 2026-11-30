@@ -16,7 +16,9 @@
 // declares it with `strict.expectHttpFailure(...)`, so the expectation stays
 // visible in the spec instead of living in a global ignore list.
 
-import { test as base, expect, type BrowserContext, type Page } from '@playwright/test';
+import { type BrowserContext, type Page, expect } from '@playwright/test';
+
+import { test as base } from './observer.js';
 
 import { StrictPage, type StrictOptions } from './strictpage.js';
 import { loadTenantMeta, type TenantMeta } from './tenant.js';

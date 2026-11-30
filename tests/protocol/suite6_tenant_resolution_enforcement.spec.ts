@@ -14,7 +14,7 @@
 //   - completes the full OIDC sign-in flow under the platform tenant (T6)
 //   - isolates tenants cross-tenant (T7)
 
-import { test, expect } from '@playwright/test';
+import { test, expect } from '../../fixtures/observer.js';
 import { APIClient, Auth8URL, tenantAuthURL, tenantAppURL, TENANT_DOMAINS, logStep } from './fixtures/index.js';
 
 const httpClient = new APIClient({ baseURL: '' });

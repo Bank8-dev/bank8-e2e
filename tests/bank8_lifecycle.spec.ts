@@ -22,7 +22,7 @@
 // Dash tests (operator onboarding, playground routes) live in the
 // sentin8 e2e suite - the bank8 suite never opens Dash.
 
-import { test, expect, type BrowserContext, type Page } from '@playwright/test';
+import { test, expect, type BrowserContext, type Page } from '../fixtures/observer.js';
 import { readFileSync } from 'node:fs';
 import { execSync } from 'node:child_process';
 import { join } from 'node:path';

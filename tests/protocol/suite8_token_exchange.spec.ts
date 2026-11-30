@@ -16,7 +16,7 @@
 //   - Non-sys-realm tokens are rejected for exchange
 //   - may_act check rejects non-members
 
-import { test, expect } from '@playwright/test';
+import { test, expect } from '../../fixtures/observer.js';
 import { APIClient, Auth8URL, verticalServiceURL, logStep } from './fixtures/index.js';
 
 const httpClient = new APIClient({ baseURL: '' });

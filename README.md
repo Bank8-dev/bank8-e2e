@@ -210,12 +210,11 @@ test declaration becomes multi-line. That is the only reason those
 three-argument declarations look different from the rest.
 - A conditional skip (`test.skip(!isAndroid(), '...')`) is not a test and takes
 no subtitle.
-
-## What is NOT tested here
-
-- **Dash/platform flows** - live in the platform e2e repo (`sentin8-e2e`).
-- **Flutter unit/widget tests** - in the app repos themselves.
-
+- In a **headed** run (`PLAYWRIGHT_HEADED=true`) the subtitle is painted live
+  under the running browser as a movie-style caption (`fixtures/observer.ts`)
+  together with the newest `logStep`, so a reviewer can watch the scenario and
+  read its reason without opening the spec. Headless runs skip the overlay;
+  `BANK8_E2E_OVERLAY=false` forces it off (or `true` on even in headless).
 ## Choosing the platform under test
 
 The same eBank instance serves both clients, so the platform is a run property:

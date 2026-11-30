@@ -12,7 +12,7 @@
 // authorize endpoints on both the platform hostname and tenant
 // custom-domain hostnames.  No browser, no Playwright.
 
-import { test, expect } from '@playwright/test';
+import { test, expect } from '../../fixtures/observer.js';
 import { APIClient, Auth8URL, tenantAuthURL, tenantAppURL, TENANT_DOMAINS, logStep } from './fixtures/index.js';
 
 const httpClient = new APIClient({ baseURL: '' });

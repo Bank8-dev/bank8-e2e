@@ -36,6 +36,29 @@ function fmtTimestamp(d: Date = new Date()): string {
  * Replaces raw `console.log` calls so the timestamp prefix is
  * consistent across every spec and helper.
  */
+/**
+ * The page currently being driven, so `logStep` can caption the observer card.
+ */
+type Captioner = (message: string) => void;
+let captioner: Captioner | null = null;
+
+/**
+ * Register the active page's caption sink (called by the observer fixture).
+ *
+ * A null sink means "no overlay" - headless runs, or no page yet - and
+ * `logStep` degrades to a plain console line.
+ */
+export function setCaptionSink(sink: Captioner | null): void {
+  captioner = sink;
+}
+
 export function logStep(message: string, ...rest: unknown[]): void {
   console.log(`[${fmtTimestamp()}] ${message}`, ...rest);
+  if (captioner) {
+    try {
+      captioner(message);
+    } catch {
+      // A caption must never fail a test.
+    }
+  }
 }

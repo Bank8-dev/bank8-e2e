@@ -37,7 +37,7 @@ import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 
-import { test, expect } from '@playwright/test';
+import { test, expect } from '../../fixtures/observer.js';
 
 import { isAndroid, androidDeviceId } from '../../fixtures/target';
 import { openDeviceBrowser, openDeviceBrowserAt } from '../../fixtures/device-browser.mjs';
