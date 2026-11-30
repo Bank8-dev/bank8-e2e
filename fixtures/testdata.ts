@@ -40,7 +40,7 @@ export const DOMAIN = platformDomain();
 // a test touches is one of:
 //
 //   app runtime      https://{app-slug}.{env-slug}.{org-domain}
-//   BFF8 proxy       https://bff8.{app-slug}.{env-slug}.{org-domain}
+//   BFF proxy        https://bff.{app-slug}.{env-slug}.{org-domain}
 //   tenant auth      https://auth.{org-domain}
 //   staff auth env   https://auth.{env-slug}.{org-domain}
 //
@@ -91,10 +91,10 @@ export function tenantAppURL(orgDomainOrSlug: string, envSlug: string, appSlug: 
 }
 
 /** BFF8 proxy URL for an installed instance:
- *  https://bff8.{app-slug}.{env-slug}.{org-domain}. */
+ *  https://bff.{app-slug}.{env-slug}.{org-domain}. */
 export function tenantBff8URL(orgDomainOrSlug: string, envSlug: string, appSlug: string): string {
   const d = orgDomainOrSlug.includes('.') ? orgDomainOrSlug : orgDomain(orgDomainOrSlug);
-  return `https://bff8.${appSlug}.${envSlug}.${d}`;
+  return `https://bff.${appSlug}.${envSlug}.${d}`;
 }
 
 /** Vertical service URL (system environment):

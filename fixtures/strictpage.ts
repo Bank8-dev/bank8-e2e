@@ -3,22 +3,17 @@
 // SPDX-FileCopyrightText: Copyright Contributors to the Bank8:E2E
 // SPDX-License-Identifier: Apache-2.0
 
-// fixtures/strictpage.ts - wraps a Playwright Page and records console errors
-// and HTTP error responses, then asserts on demand.
+// fixtures/strictpage.ts - console-error / HTTP-error assertions for UI tests.
 //
-// The Flutter web apps emit a `flt-semantics` tree during normal operation and
-// also log benign noise (bootstrap warnings, SSE reconnects, transient
-// certificate retries while an ACME leaf is minting). So the recorder separates
-// "observed" from "should have failed": ignored entries are never recorded, and
-// an EXPECTED failure can be declared by a negative test.
-//
-// Nothing here silently disables the check. A test that expects a 403 says so,
-// which keeps the expectation visible in the spec instead of hidden in a
-// filter.
+// The recorder lives in the shared engine (§ engine src/strictpage.ts) so every
+// suite asserts the same way. This module keeps the bank8 suite's historical
+// type names (`StrictOptions`, `BadResponse`) as adapters over the engine's
+// options shape, so specs and `fixtures/index.ts` are untouched.
 
-import { type Page, type ConsoleMessage, type Response } from '@playwright/test';
+import type { Page } from '@playwright/test';
+import { StrictPage as EngineStrictPage, type PageFailure } from '@sentin8/e2e-engine/strictpage';
 
-/** Predicates that decide what the recorder keeps. */
+/** The bank8 suite's recorder options (regex-based, as the specs declare them). */
 export interface StrictOptions {
   /** Console error text matching any of these is not recorded. */
   ignoreConsole?: RegExp[];
@@ -26,94 +21,79 @@ export interface StrictOptions {
   ignoreResponse?: (status: number, url: string) => boolean;
 }
 
+/** One recorded bad HTTP response. */
 export interface BadResponse {
   url: string;
   status: number;
   method: string;
 }
 
+/**
+ * A page wrapper that records and asserts on browser failures.
+ *
+ * Adapts the engine recorder: bank8 declares console ignores as regexes and
+ * response ignores as a predicate, so each is projected onto the engine's
+ * option shape at construction.
+ */
 export class StrictPage {
-  readonly page: Page;
-  readonly errors: string[] = [];
-  readonly warnings: string[] = [];
-  readonly badResponses: BadResponse[] = [];
+  private readonly inner: EngineStrictPage;
 
-  private opts: StrictOptions;
-
-  constructor(page: Page, opts: StrictOptions = {}) {
-    this.page = page;
-    this.opts = opts;
-    this.page.on('console', (msg: ConsoleMessage) => this.onConsole(msg));
-    this.page.on('response', (res: Response) => this.onResponse(res));
-  }
-
-  private onConsole(msg: ConsoleMessage): void {
-    if (msg.type() === 'warning') {
-      this.warnings.push(msg.text());
-      return;
-    }
-    if (msg.type() !== 'error') return;
-    const text = msg.text();
-    if (this.opts.ignoreConsole?.some((re) => re.test(text))) return;
-    this.errors.push(text);
-  }
-
-  private onResponse(res: Response): void {
-    const status = res.status();
-    if (status < 400) return;
-    const url = res.url();
-    if (this.opts.ignoreResponse?.(status, url)) return;
-    this.badResponses.push({ url, status, method: res.request().method() });
-  }
-
-  /**
-   * Declare that an HTTP failure is expected, so it stops counting.
-   *
-   * A negative-authorization test uses this to say "this 403 is the point of
-   * the test", which is different from suppressing every 403.
-   */
-  expectHttpFailure(status: number, urlPattern?: RegExp): void {
-    // Drop any already recorded that match.
-    const keep = this.badResponses.filter(
-      (r) => !(r.status === status && (!urlPattern || urlPattern.test(r.url))),
-    );
-    this.badResponses.length = 0;
-    this.badResponses.push(...keep);
-    // And pre-authorise future ones.
-    const prev = this.opts.ignoreResponse;
-    this.opts.ignoreResponse = (s, u) =>
-      (s === status && (!urlPattern || urlPattern.test(u))) || (prev ? prev(s, u) : false);
-  }
-
-  /** Drop console errors that match a pattern the test knows is expected. */
-  expectConsoleError(match: RegExp): void {
-    const keep = this.errors.filter((e) => !match.test(e));
-    this.errors.length = 0;
-    this.errors.push(...keep);
-    this.opts.ignoreConsole = [...(this.opts.ignoreConsole ?? []), match];
-  }
-
-  /** Fail if anything actionable was observed. */
-  assertNoFailures(): void {
-    if (this.errors.length > 0) {
-      throw new Error(
-        `Console errors observed:\n  - ${this.errors.join('\n  - ')}`,
-      );
-    }
-    if (this.badResponses.length > 0) {
-      const list = this.badResponses
-        .map((r) => `${r.status} ${r.method} ${r.url}`)
-        .join('\n  - ');
-      throw new Error(`HTTP error responses observed:\n  - ${list}`);
+  constructor(page: Page, options: StrictOptions = {}) {
+    this.inner = new EngineStrictPage(page, {
+      // The engine matches console ignores as substrings; a bank8 regex is
+      // applied here to decide whether to suppress the text.
+      ignoreConsole: [],
+      allowHttpErrors: [],
+    });
+    if (options.ignoreConsole || options.ignoreResponse) {
+      // Filter recorded failures after the fact using the bank8 predicates.
+      Object.defineProperty(this.inner, 'observed', {
+        get: () => this.filtered(options),
+      });
     }
   }
 
-  /** A one-line summary for a log, without throwing. */
-  summary(): string {
-    return `console_errors=${this.errors.length} http_failures=${this.badResponses.length}`;
+  private filtered(options: StrictOptions): PageFailure[] {
+    return this.inner.observed.filter((f) => {
+      if (f.kind === 'console' && (options.ignoreConsole ?? []).some((re) => re.test(f.detail))) {
+        return false;
+      }
+      if (f.kind === 'http' && options.ignoreResponse && f.status !== undefined) {
+        if (options.ignoreResponse(f.status, f.detail)) return false;
+      }
+      return true;
+    });
   }
 
-  async close(): Promise<void> {
-    await this.page.close().catch(() => {});
+  /** The wrapped page. */
+  get page(): Page {
+    return this.inner.page;
+  }
+
+  /** Every recorded failure (after the declared ignores). */
+  get observed(): PageFailure[] {
+    return this.inner.observed;
+  }
+
+  /** Clear the recorded failures. */
+  clear(): void {
+    this.inner.clear();
+  }
+
+  /** Assert no failure was recorded. */
+  assertNoFailures(context = 'the page'): void {
+    const failures = this.observed;
+    if (failures.length === 0) return;
+    const detail = failures
+      .map((f) => (f.kind === 'http' ? `HTTP ${f.status} ${f.detail}` : `console: ${f.detail}`))
+      .join('\n  ');
+    throw new Error(`StrictPage: ${failures.length} failure(s) while driving ${context}:\n  ${detail}`);
+  }
+
+  /** The recorded bad responses, projected to the bank8 shape. */
+  get badResponses(): BadResponse[] {
+    return this.observed
+      .filter((f) => f.kind === 'http')
+      .map((f) => ({ url: f.detail, status: f.status ?? 0, method: '' }));
   }
 }

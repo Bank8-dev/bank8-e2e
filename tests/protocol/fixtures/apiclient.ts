@@ -60,9 +60,9 @@ function makeFetch(allowInsecure: boolean): typeof fetch {
 
 export interface APIClientOptions {
   baseURL: string;
-  /** BFF8 session cookie value to send as `__Host-bff8-session`. */
+  /** BFF session cookie value to send as `__Host-bff-session`. */
   rawCookie?: string;
-  /** Optional CSRF token (X-BFF8-CSRF). */
+  /** Optional CSRF token (X-BFF-CSRF). */
   csrfToken?: string;
 }
 
@@ -82,15 +82,15 @@ export class APIClient {
     this.doFetch = makeFetch(false);
   }
 
-  /** Extract the __Host-bff8-session cookie value from a Playwright BrowserContext's cookies. */
+  /** Extract the __Host-bff-session cookie value from a Playwright BrowserContext's cookies. */
   static extractSessionCookie(cookies: Array<{ name: string; value: string }>): string | undefined {
-    return cookies.find((c) => c.name === 'bff8-session' || c.name === '__Host-bff8-session')?.value;
+    return cookies.find((c) => c.name === 'bff-session' || c.name === '__Host-bff-session')?.value;
   }
 
   private buildInit(method: string, body?: string, extraHeaders: Record<string, string> = {}): RequestInit {
     const headers: Record<string, string> = { ...extraHeaders };
-    if (this.rawCookie) headers['cookie'] = `bff8-session=${this.rawCookie}`;
-    if (this.csrfToken) headers['x-bff8-csrf'] = this.csrfToken;
+    if (this.rawCookie) headers['cookie'] = `bff-session=${this.rawCookie}`;
+    if (this.csrfToken) headers['x-bff-csrf'] = this.csrfToken;
     if (body && !headers['content-type']) headers['content-type'] = 'application/json';
     return { method, headers, body };
   }
@@ -134,7 +134,7 @@ export class APIClient {
 
   // ── Domain-specific helpers (mirrors Go suite) ──────────────────
 
-  /** Fetch the CSRF token from BFF8 /auth/session. Must be called before
+  /** Fetch the CSRF token from BFF /auth/session. Must be called before
    *  any mutating request (POST/PUT/DELETE) when csrf_enabled is true. */
   async fetchCsrfToken(): Promise<void> {
     const { status, json, body } = await this.get('/auth/session');
@@ -162,7 +162,7 @@ export class APIClient {
   }
 
   async createOrganization(orgSlug: string, orgName: string): Promise<string> {
-    const { status, json, body } = await this.postJSON('/proxy/sys8/v1/o', {
+    const { status, json, body } = await this.postJSON('/proxy/sys/v1/o', {
       slug: orgSlug,
       display_name: orgName,
     });
@@ -173,7 +173,7 @@ export class APIClient {
   }
 
   async createEnvironment(orgID: string, envSlug: string, envName: string, envType: string): Promise<string> {
-    const { status, json, body } = await this.postJSON(`/proxy/sys8/v1/org/${orgID}/e`, {
+    const { status, json, body } = await this.postJSON(`/proxy/sys/v1/org/${orgID}/e`, {
       slug: envSlug,
       display_name: envName,
       type: envType,
@@ -185,7 +185,7 @@ export class APIClient {
   }
 
   async setAuthDomain(orgID: string, envID: string, authDomain: string): Promise<void> {
-    const { status, body } = await this.putJSON(`/proxy/sys8/v1/env/${envID}`, {
+    const { status, body } = await this.putJSON(`/proxy/sys/v1/env/${envID}`, {
       auth_domain: authDomain,
     });
     if (status >= 400) throw new Error(`setAuthDomain failed: ${status} ${body}`);
@@ -204,7 +204,7 @@ export class APIClient {
     oauth_defaults?: Record<string, unknown>;
   }): Promise<string> {
     const { status, json, body } = await this.postJSON(
-      '/proxy/app8/v1/app8/store/listings',
+      '/proxy/app/v1/app8/store/listings',
       payload,
     );
     if (status >= 400) throw new Error(`createListing failed: ${status} ${body}`);
@@ -229,7 +229,7 @@ export class APIClient {
     if (options.instance_description) payload['instance_description'] = options.instance_description;
     if (options.custom_domain) payload['custom_domain'] = options.custom_domain;
     if (options.auth_mode) payload['auth_mode'] = options.auth_mode;
-    const { status, json, body } = await this.postJSON('/proxy/app8/v1/app8/setup', payload);
+    const { status, json, body } = await this.postJSON('/proxy/app/v1/app8/setup', payload);
     if (status >= 400) throw new Error(`installApp failed: ${status} ${body}`);
     const data = json as Record<string, unknown> | null;
     return (data?.['instance_id'] as string) ?? (data?.['id'] as string) ?? '';
@@ -244,7 +244,7 @@ export class APIClient {
     password?: string;
   }): Promise<string> {
     const { status, json, body } = await this.postJSON(
-      '/proxy/auth8/v1/admin/users',
+      '/proxy/auth/v1/admin/users',
       payload,
     );
     if (status >= 400) throw new Error(`createUser failed: ${status} ${body}`);
@@ -254,7 +254,7 @@ export class APIClient {
 
   /** List Auth8 groups for the org/env. Returns array of {id, name}. */
   async listGroups(): Promise<Array<{ id: string; name: string }>> {
-    const { status, json, body } = await this.get('/proxy/auth8/v1/admin/groups');
+    const { status, json, body } = await this.get('/proxy/auth/v1/admin/groups');
     if (status >= 400) throw new Error(`listGroups failed: ${status} ${body}`);
     const data = json as Array<{ id: string; name: string }> | null;
     return data ?? [];
@@ -263,7 +263,7 @@ export class APIClient {
   /** Add a user to an Auth8 group. */
   async addGroupMember(groupId: string, userId: string): Promise<void> {
     const { status, body } = await this.postJSON(
-      `/proxy/auth8/v1/admin/groups/${groupId}/members`,
+      `/proxy/auth/v1/admin/groups/${groupId}/members`,
       { user_id: userId },
     );
     if (status >= 400) throw new Error(`addGroupMember failed: ${status} ${body}`);
