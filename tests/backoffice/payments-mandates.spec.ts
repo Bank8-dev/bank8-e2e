@@ -75,7 +75,17 @@ test.describe('PAY-22..25 mandates and directories', () => {
     await admin.close();
   });
 
-  test('PAY-22 a mandate records its limit and currency', async ({ meta, staffContext }) => {
+  test(
+    'PAY-22 a mandate records its limit and currency',
+    {
+      annotation: {
+        type: 'subtitle',
+        description:
+          'A mandate records the ceiling and currency a direct debit must be checked ' +
+          'against, or there is nothing to enforce.',
+      },
+    },
+    async ({ meta, staffContext }) => {
     const admin = await openAdminSession(staffContext, meta);
     const payments = admin.proxy('bank8-payments');
     adminHeaders = { Authorization: `Bearer ${admin.bffSession}`, ...admin.mutationHeaders };
@@ -96,7 +106,17 @@ test.describe('PAY-22..25 mandates and directories', () => {
     await admin.close();
   });
 
-  test('PAY-23 an expired mandate cannot authorise a debit', async ({ meta, staffContext }) => {
+  test(
+    'PAY-23 an expired mandate cannot authorise a debit',
+    {
+      annotation: {
+        type: 'subtitle',
+        description:
+          'Honouring an expired mandate is how a cancelled subscription keeps taking money, ' +
+          'so expiry must be treated as absent.',
+      },
+    },
+    async ({ meta, staffContext }) => {
     const admin = await openAdminSession(staffContext, meta);
     const payments = admin.proxy('bank8-payments');
     adminHeaders = { Authorization: `Bearer ${admin.bffSession}`, ...admin.mutationHeaders };
@@ -146,7 +166,17 @@ test.describe('PAY-22..25 mandates and directories', () => {
     await admin.close();
   });
 
-  test('PAY-24 the payee registry is searchable', async ({ meta, staffContext }) => {
+  test(
+    'PAY-24 the payee registry is searchable',
+    {
+      annotation: {
+        type: 'subtitle',
+        description:
+          'Payees are a registry: an operator adds one once and later finds it, rather than ' +
+          're-keying account details and creating duplicates.',
+      },
+    },
+    async ({ meta, staffContext }) => {
     const admin = await openAdminSession(staffContext, meta);
     const payments = admin.proxy('bank8-payments');
     adminHeaders = { Authorization: `Bearer ${admin.bffSession}`, ...admin.mutationHeaders };
@@ -184,7 +214,17 @@ test.describe('PAY-22..25 mandates and directories', () => {
     await admin.close();
   });
 
-  test('PAY-29 metrics are readable and internally consistent', async ({ meta, staffContext }) => {
+  test(
+    'PAY-29 metrics are readable and internally consistent',
+    {
+      annotation: {
+        type: 'subtitle',
+        description:
+          'A counter that reports NaN is worse than an absent one, because dashboards treat ' +
+          'it as a real number.',
+      },
+    },
+    async ({ meta, staffContext }) => {
     const admin = await openAdminSession(staffContext, meta);
     const payments = admin.proxy('bank8-payments');
     adminHeaders = { Authorization: `Bearer ${admin.bffSession}`, ...admin.mutationHeaders };

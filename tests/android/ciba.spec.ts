@@ -62,7 +62,18 @@ interface Meta {
 test.skip(!isAndroid(), 'android-only journey');
 
 test.describe('CIBA - customer approves on their device', () => {
-  test('Alice approves on the phone; the staff poll flips to approved', async ({ page }) => {
+  test(
+    'Alice approves on the phone; the staff poll flips to approved',
+    {
+      annotation: {
+        type: 'subtitle',
+        description:
+          'The decoupled case that matters in production: the customer is nowhere near the ' +
+          'teller, so the teller screen may only change state when the phone really ' +
+          'approves.',
+      },
+    },
+    async ({ page }) => {
     const meta = readMeta();
     const device = androidDeviceId();
     const origin = `https://${meta.ebankHostname}`;

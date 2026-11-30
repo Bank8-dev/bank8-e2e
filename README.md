@@ -176,6 +176,41 @@ and the suite stayed green for weeks. Two corollaries:
 `StrictPage` records console errors and HTTP ≥ 400 responses during
 browser interactions; any console error or HTTP failure fails the test.
 
+## Test subtitles
+
+Every test carries a `subtitle` annotation that states WHY the scenario matters
+in banking terms. It renders under the title in the HTML and JSON reports, so a
+failure or a skip is readable without opening the spec:
+
+```ts
+test(
+  'PAY-15 no response ever returns a full PAN',
+  {
+    annotation: {
+      type: 'subtitle',
+      description:
+        'Card data leaking through an API response is a breach regardless of ' +
+        'what is stored, so no response may carry a full PAN.',
+    },
+  },
+  async ({ meta, staffContext }) => {
+    // ...
+  },
+);
+```
+
+The subtitle explains the consequence of the behaviour being wrong, not the
+assertions. "A card that can jump from cancelled back to active is a card that
+can be spent after it was killed" tells a reviewer what breaks in the bank;
+"expect(status).toBe(409)" is already in the code.
+
+Notes:
+- The annotation form takes the title, an options object, then the body, so the
+test declaration becomes multi-line. That is the only reason those
+three-argument declarations look different from the rest.
+- A conditional skip (`test.skip(!isAndroid(), '...')`) is not a test and takes
+no subtitle.
+
 ## What is NOT tested here
 
 - **Dash/platform flows** - live in the platform e2e repo (`sentin8-e2e`).

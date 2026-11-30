@@ -38,7 +38,17 @@ test.describe.configure({ mode: 'serial' });
 let adminHeaders: Record<string, string> = {};
 
 test.describe('PAY-01..07 instruction lifecycle', () => {
-  test('PAY-01 an instruction reaches a terminal state', async ({ meta, staffContext }) => {
+  test(
+    'PAY-01 an instruction reaches a terminal state',
+    {
+      annotation: {
+        type: 'subtitle',
+        description:
+          'The state machine\'s baseline: an instruction is created pending and reaches a ' +
+          'real terminal state instead of sitting in limbo.',
+      },
+    },
+    async ({ meta, staffContext }) => {
     const admin = await openAdminSession(staffContext, meta);
     const payments = admin.proxy('bank8-payments');
     adminHeaders = { Authorization: `Bearer ${admin.bffSession}`, ...admin.mutationHeaders };
@@ -78,7 +88,17 @@ test.describe('PAY-01..07 instruction lifecycle', () => {
     await admin.close();
   });
 
-  test('PAY-02 terminal states do not regress', async ({ meta, staffContext }) => {
+  test(
+    'PAY-02 terminal states do not regress',
+    {
+      annotation: {
+        type: 'subtitle',
+        description:
+          'Terminal is terminal. A completed payment must not be dragged back by a stray ' +
+          'update or a retry, because downstream accounting has already consumed it.',
+      },
+    },
+    async ({ meta, staffContext }) => {
     const admin = await openAdminSession(staffContext, meta);
     const payments = admin.proxy('bank8-payments');
     adminHeaders = { Authorization: `Bearer ${admin.bffSession}`, ...admin.mutationHeaders };
@@ -103,7 +123,17 @@ test.describe('PAY-01..07 instruction lifecycle', () => {
     await admin.close();
   });
 
-  test('PAY-04 async cancel settles into cancelled', async ({ meta, staffContext }) => {
+  test(
+    'PAY-04 async cancel settles into cancelled',
+    {
+      annotation: {
+        type: 'subtitle',
+        description:
+          'A cancel that leaves the instruction processing has told the customer nothing, ' +
+          'so async cancel must settle.',
+      },
+    },
+    async ({ meta, staffContext }) => {
     const admin = await openAdminSession(staffContext, meta);
     const payments = admin.proxy('bank8-payments');
     adminHeaders = { Authorization: `Bearer ${admin.bffSession}`, ...admin.mutationHeaders };
@@ -139,7 +169,17 @@ test.describe('PAY-01..07 instruction lifecycle', () => {
     await admin.close();
   });
 
-  test('PAY-05 bulk retry tolerates a terminal item', async ({ meta, staffContext }) => {
+  test(
+    'PAY-05 bulk retry tolerates a terminal item',
+    {
+      annotation: {
+        type: 'subtitle',
+        description:
+          'Operators retry a failed batch without knowing which rows already finished, so a ' +
+          'bulk retry must skip terminal items instead of failing the batch.',
+      },
+    },
+    async ({ meta, staffContext }) => {
     const admin = await openAdminSession(staffContext, meta);
     const payments = admin.proxy('bank8-payments');
     adminHeaders = { Authorization: `Bearer ${admin.bffSession}`, ...admin.mutationHeaders };
@@ -167,7 +207,17 @@ test.describe('PAY-01..07 instruction lifecycle', () => {
     await admin.close();
   });
 
-  test('PAY-06 the same idempotency key creates one instruction', async ({ meta, staffContext }) => {
+  test(
+    'PAY-06 the same idempotency key creates one instruction',
+    {
+      annotation: {
+        type: 'subtitle',
+        description:
+          'Idempotency at the API boundary: the same key twice creates one instruction, ' +
+          'which is what makes a network retry safe.',
+      },
+    },
+    async ({ meta, staffContext }) => {
     const admin = await openAdminSession(staffContext, meta);
     const payments = admin.proxy('bank8-payments');
     adminHeaders = { Authorization: `Bearer ${admin.bffSession}`, ...admin.mutationHeaders };
@@ -194,7 +244,17 @@ test.describe('PAY-01..07 instruction lifecycle', () => {
     await admin.close();
   });
 
-  test('PAY-03 repair a failed instruction and retry', async ({ meta, staffContext }) => {
+  test(
+    'PAY-03 repair a failed instruction and retry',
+    {
+      annotation: {
+        type: 'subtitle',
+        description:
+          'Repair must put a failed instruction back into a retryable state AND it must ' +
+          'then process, otherwise \'repaired\' is a label with no money behind it.',
+      },
+    },
+    async ({ meta, staffContext }) => {
     const admin = await openAdminSession(staffContext, meta);
     const payments = admin.proxy('bank8-payments');
     adminHeaders = { Authorization: `Bearer ${admin.bffSession}`, ...admin.mutationHeaders };
@@ -232,7 +292,17 @@ test.describe('PAY-01..07 instruction lifecycle', () => {
     await admin.close();
   });
 
-  test('PAY-07 correlation id is preserved', async ({ meta, staffContext }) => {
+  test(
+    'PAY-07 correlation id is preserved',
+    {
+      annotation: {
+        type: 'subtitle',
+        description:
+          'The correlation id is the thread an investigator pulls to tie a payment back to ' +
+          'its origin, so it must survive the whole lifecycle.',
+      },
+    },
+    async ({ meta, staffContext }) => {
     const admin = await openAdminSession(staffContext, meta);
     const payments = admin.proxy('bank8-payments');
     adminHeaders = { Authorization: `Bearer ${admin.bffSession}`, ...admin.mutationHeaders };

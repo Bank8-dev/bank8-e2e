@@ -88,7 +88,17 @@ test.describe('PAY-12..19 card lifecycle', () => {
     await admin.close();
   });
 
-  test('PAY-12 issue and activate a card', async ({ meta, staffContext }) => {
+  test(
+    'PAY-12 issue and activate a card',
+    {
+      annotation: {
+        type: 'subtitle',
+        description:
+          'Issuing ends in a usable card, not a dormant record: the card is activated and ' +
+          'readable afterwards.',
+      },
+    },
+    async ({ meta, staffContext }) => {
     const admin = await openAdminSession(staffContext, meta);
     const payments = admin.proxy('bank8-payments');
     adminHeaders = { Authorization: `Bearer ${admin.bffSession}`, ...admin.mutationHeaders };
@@ -112,7 +122,17 @@ test.describe('PAY-12..19 card lifecycle', () => {
     await admin.close();
   });
 
-  test('PAY-13 freeze suspends, unfreeze restores', async ({ meta, staffContext }) => {
+  test(
+    'PAY-13 freeze suspends, unfreeze restores',
+    {
+      annotation: {
+        type: 'subtitle',
+        description:
+          'Freeze is the everyday fraud control, so it must be reversible and restore the ' +
+          'prior state rather than quietly minting a replacement.',
+      },
+    },
+    async ({ meta, staffContext }) => {
     const admin = await openAdminSession(staffContext, meta);
     const payments = admin.proxy('bank8-payments');
     adminHeaders = { Authorization: `Bearer ${admin.bffSession}`, ...admin.mutationHeaders };
@@ -131,7 +151,17 @@ test.describe('PAY-12..19 card lifecycle', () => {
     await admin.close();
   });
 
-  test('PAY-14 an illegal transition is refused', async ({ meta, staffContext }) => {
+  test(
+    'PAY-14 an illegal transition is refused',
+    {
+      annotation: {
+        type: 'subtitle',
+        description:
+          'A card that can jump from cancelled back to active is a card that can be spent ' +
+          'after it was killed, so illegal lifecycle moves must be refused.',
+      },
+    },
+    async ({ meta, staffContext }) => {
     const admin = await openAdminSession(staffContext, meta);
     const payments = admin.proxy('bank8-payments');
     adminHeaders = { Authorization: `Bearer ${admin.bffSession}`, ...admin.mutationHeaders };
@@ -167,7 +197,17 @@ test.describe('PAY-12..19 card lifecycle', () => {
     await admin.close();
   });
 
-  test('PAY-15 no response ever returns a full PAN', async ({ meta, staffContext }) => {
+  test(
+    'PAY-15 no response ever returns a full PAN',
+    {
+      annotation: {
+        type: 'subtitle',
+        description:
+          'Card data leaking through an API response is a breach regardless of what is ' +
+          'stored, so no response may carry a full PAN.',
+      },
+    },
+    async ({ meta, staffContext }) => {
     const admin = await openAdminSession(staffContext, meta);
     const payments = admin.proxy('bank8-payments');
     adminHeaders = { Authorization: `Bearer ${admin.bffSession}`, ...admin.mutationHeaders };
@@ -191,7 +231,17 @@ test.describe('PAY-12..19 card lifecycle', () => {
     await admin.close();
   });
 
-  test('PAY-16 the PIN is set and wrong attempts fail', async ({ meta, staffContext }) => {
+  test(
+    'PAY-16 the PIN is set and wrong attempts fail',
+    {
+      annotation: {
+        type: 'subtitle',
+        description:
+          'PIN handling is the last control between a stolen card and cash: set once, and ' +
+          'wrong attempts fail closed.',
+      },
+    },
+    async ({ meta, staffContext }) => {
     const admin = await openAdminSession(staffContext, meta);
     const payments = admin.proxy('bank8-payments');
     adminHeaders = { Authorization: `Bearer ${admin.bffSession}`, ...admin.mutationHeaders };
@@ -218,7 +268,17 @@ test.describe('PAY-12..19 card lifecycle', () => {
     await admin.close();
   });
 
-  test('PAY-18 replacing a card disables the old one', async ({ meta, staffContext }) => {
+  test(
+    'PAY-18 replacing a card disables the old one',
+    {
+      annotation: {
+        type: 'subtitle',
+        description:
+          'Reissue must close the compromised number, or a replacement silently leaves two ' +
+          'live cards in the customer\'s name.',
+      },
+    },
+    async ({ meta, staffContext }) => {
     const admin = await openAdminSession(staffContext, meta);
     const payments = admin.proxy('bank8-payments');
     adminHeaders = { Authorization: `Bearer ${admin.bffSession}`, ...admin.mutationHeaders };
@@ -242,12 +302,21 @@ test.describe('PAY-12..19 card lifecycle', () => {
     await admin.close();
   });
 
-  // BLOCKED on the SAME non-transactional-context defect as the rest of
-  // payments, in a file the first pass did not cover: `pay_api.rs` still has 72
-  // `pool.acquire()` sites (vs 4 `begin()`). `create_card_order` therefore runs
-  // with no tenant context and answers "card not found" for a card it was just
-  // handed. Convert `pay_api.rs` the same way as `handlers.rs` and this passes.
-  test.fixme('PAY-19 card orders are created per card and batched by id', async ({
+  // The non-transactional-context defect that blocked this was fixed with the
+  // rest of `pay_api.rs` (pool.acquire -> pool.begin, explicit commits), so
+  // the card-order routes run with a live tenant context and see the card they
+  // were handed.
+  test(
+    'PAY-19 card orders are created per card and batched by id',
+    {
+      annotation: {
+        type: 'subtitle',
+        description:
+          'Fulfilment the way a card bureau receives it: one order per card, then a single ' +
+          'batch, so a shipment can be tracked as a unit.',
+      },
+    },
+    async ({
     meta,
     staffContext,
   }) => {

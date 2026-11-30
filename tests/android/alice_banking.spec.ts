@@ -89,7 +89,18 @@ interface Meta {
 test.skip(!isAndroid(), 'android-only journey');
 
 test.describe('Android - Alice signed-in banking journey', () => {
-  test('Alice signs in on the device and sees her banking home, accounts, and transactions', async ({
+  test(
+    'Alice signs in on the device and sees her banking home, accounts, and transactions',
+    {
+      annotation: {
+        type: 'subtitle',
+        description:
+          'The customer journey as it actually ships: a real Android build against the same ' +
+          'tenant, proving the mobile client is not a mock and reads the ledger the branch ' +
+          'already sees.',
+      },
+    },
+    async ({
     page,
   }) => {
     const meta = readMeta();

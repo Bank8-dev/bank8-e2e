@@ -225,7 +225,17 @@ test.describe('Bank8 Lifecycle - Admin + eBank + eTeller (bank8 apps + services 
   // Bank8:Admin - Ben (staff SSO) creates ledger products
   // ═══════════════════════════════════════════════════════════════════════
 
-  test('1. Ben signs in to Bank8:Admin (staff SSO) and creates ledger products', async () => {
+  test(
+    '1. Ben signs in to Bank8:Admin (staff SSO) and creates ledger products',
+    {
+      annotation: {
+        type: 'subtitle',
+        description:
+          'The administrator\'s first job: reach Bank8:Admin through staff SSO and publish ' +
+          'the ledger products the branch will later sell.',
+      },
+    },
+    async () => {
     await maybePause(page, '1.');
     logStep('[lifecycle] 1 start: Ben signs in to Bank8:Admin via staff SSO and creates products');
 
@@ -557,7 +567,17 @@ test.describe('Bank8 Lifecycle - Admin + eBank + eTeller (bank8 apps + services 
   // eBank - Alice (customer) signs up and opens accounts
   // ═══════════════════════════════════════════════════════════════════════
 
-  test('2. Alice signs up as iBank customer via eBank', async () => {
+  test(
+    '2. Alice signs up as iBank customer via eBank',
+    {
+      annotation: {
+        type: 'subtitle',
+        description:
+          'A customer\'s first contact is self-service sign-up, which must establish a real ' +
+          'session and not a half-created identity.',
+      },
+    },
+    async () => {
     await maybePause(page, '2.');
     logStep('[lifecycle] 2 start: Alice signs up as iBank customer');
     // meta emails come from the globalSetup that JUST ran in this process -
@@ -570,7 +590,17 @@ test.describe('Bank8 Lifecycle - Admin + eBank + eTeller (bank8 apps + services 
     logStep(`[lifecycle] 2 done: Alice signed up: ${alice.email}`);
   });
 
-  test('3. Alice opens Checking, Savings, and Credit Card accounts', async () => {
+  test(
+    '3. Alice opens Checking, Savings, and Credit Card accounts',
+    {
+      annotation: {
+        type: 'subtitle',
+        description:
+          'Opening an account is the moment a customer becomes a banking relationship, so ' +
+          'each product is opened through the app exactly as the customer would.',
+      },
+    },
+    async () => {
     await maybePause(page, '3.');
     logStep('[lifecycle] 3 start: Alice signs in and opens 3 accounts');
     const alice = { email: meta.aliceEmail, password: Personas.alice.password! };
@@ -605,7 +635,17 @@ test.describe('Bank8 Lifecycle - Admin + eBank + eTeller (bank8 apps + services 
   // eTeller - Bob (teller staff) signs in and finds Alice
   // ═══════════════════════════════════════════════════════════════════════
 
-  test('4. Bob serves Alice at eTeller - CIBA delegation + cash deposit', async () => {
+  test(
+    '4. Bob serves Alice at eTeller - CIBA delegation + cash deposit',
+    {
+      annotation: {
+        type: 'subtitle',
+        description:
+          'The assisted branch visit end to end: Bob serves Alice under a CIBA delegation ' +
+          'and takes a cash deposit, which is the workflow this product exists for.',
+      },
+    },
+    async () => {
     await maybePause(page, '4.');
     logStep('[lifecycle] 4 start: Bob signs in to eTeller, finds Alice, CIBA delegation, $500 cash deposit');
 
@@ -878,7 +918,17 @@ test.describe('Bank8 Lifecycle - Admin + eBank + eTeller (bank8 apps + services 
   // eBank - Alice checks her accounts
   // ═══════════════════════════════════════════════════════════════════════
 
-  test('5. Alice signs in to eBank and checks her accounts', async () => {
+  test(
+    '5. Alice signs in to eBank and checks her accounts',
+    {
+      annotation: {
+        type: 'subtitle',
+        description:
+          'The customer\'s own view afterwards: Alice sees the balance Bob\'s deposit ' +
+          'produced, which closes the loop between the two apps.',
+      },
+    },
+    async () => {
     await maybePause(page, '5.');
     logStep('[lifecycle] 5 start: Alice signs in to eBank and checks accounts');
 

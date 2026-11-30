@@ -110,18 +110,24 @@ async function seedAlice(
   return { customerId, page };
 }
 
-// BLOCKED on a platform delivery gap, not on the flow:
-//
-// `POST /delegate/start flow=ciba` succeeds and queues the `auth.ciba.request`
-// notification, but the customer's inbox returns `200 []` over the API as well
-// as in the app - so the request never reaches the device. That is the
-// `sentin8:post` delivery path (Auth queues it, post must place it in the
-// customer's env), not the delegation itself; the assisted-link variant of the
-// same delegation approves and mints a token in `assisted.spec.ts`.
-//
-// Kept as executable specifications so they run the moment delivery is fixed.
+// The delivery chain is live: auth queues `auth.ciba.request` into its
+// post_outbox, the auth post pusher relays it to Sentin8:Post, and Post
+// writes the row into the customer's env inbox (the env rides the BODY for
+// cert-authenticated pushers, not a header the proxy would strip). Verified
+// end to end: `post.inbox` carries the message under the customer env and
+// `GET /v1/messages?mine=true` returns it. The four scenarios below run live.
 test.describe('decoupled-device delegation', () => {
-  test.fixme('CIB-03 the request reaches the customer inbox and approving grants access', async ({ meta, customerContext, staffContext }) => {
+  test(
+    'CIB-03 the request reaches the customer inbox and approving grants access',
+    {
+      annotation: {
+        type: 'subtitle',
+        description:
+          'Delivery without a push channel: the request must appear in the customer\'s pull ' +
+          'inbox, and approving there must be what mints access.',
+      },
+    },
+    async ({ meta, customerContext, staffContext }) => {
     const teller = await openTellerSession(staffContext, meta);
     const request = teller.request;
     let ensured = false;
@@ -208,7 +214,17 @@ test.describe('decoupled-device delegation', () => {
     await teller.close();
   });
 
-  test.fixme('CIB-04 a denial never mints a token and is terminal', async ({ meta, customerContext, staffContext }) => {
+  test(
+    'CIB-04 a denial never mints a token and is terminal',
+    {
+      annotation: {
+        type: 'subtitle',
+        description:
+          'Worth more than the approve case, because it is silent: an approval that fails ' +
+          'is loud, but a customer\'s \'no\' being ignored looks like success.',
+      },
+    },
+    async ({ meta, customerContext, staffContext }) => {
     const teller = await openTellerSession(staffContext, meta);
     const request = teller.request;
     let ensured = false;
@@ -259,7 +275,17 @@ test.describe('decoupled-device delegation', () => {
     await teller.close();
   });
 
-  test.fixme('CIB-05 an expired request cannot be approved late', async ({ meta, customerContext, staffContext }) => {
+  test(
+    'CIB-05 an expired request cannot be approved late',
+    {
+      annotation: {
+        type: 'subtitle',
+        description:
+          'Expiry must be terminal, or a stale consent can be resurrected long after the ' +
+          'customer thought it was over.',
+      },
+    },
+    async ({ meta, customerContext, staffContext }) => {
     const teller = await openTellerSession(staffContext, meta);
     const request = teller.request;
     let ensured = false;
@@ -312,7 +338,17 @@ test.describe('decoupled-device delegation', () => {
     await teller.close();
   });
 
-  test.fixme('CIB-08 ending the customer session cuts delegated access', async ({ meta, customerContext, staffContext }) => {
+  test(
+    'CIB-08 ending the customer session cuts delegated access',
+    {
+      annotation: {
+        type: 'subtitle',
+        description:
+          'Access dies with the session. If delegation outlives consent, the teller keeps a ' +
+          'key the customer believes they revoked.',
+      },
+    },
+    async ({ meta, customerContext, staffContext }) => {
     const teller = await openTellerSession(staffContext, meta);
     const request = teller.request;
     let ensured = false;

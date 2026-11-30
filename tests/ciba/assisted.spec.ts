@@ -140,7 +140,19 @@ async function openAccountAsCustomer(
 test.describe.configure({ mode: 'serial' });
 
 test.describe('CIB-01/02/09 assisted-link delegation', () => {
-  test('CIB-01 a signed-in customer confirms, and the teller gains access', async ({
+  test(
+    'CIB-01 a signed-in customer confirms, and the teller gains access',
+    {
+      annotation: {
+        type: 'subtitle',
+        description:
+          'The commonest branch call: Bob already has his delegations queue open, Alice is ' +
+          'signed in on her own device, and a Confirm is enough. The scenario only counts ' +
+          'as passing if the teller can then read an account that is invisible to him ' +
+          'without the delegation.',
+      },
+    },
+    async ({
     meta,
     staffContext,
     customerContext,
@@ -224,7 +236,18 @@ test.describe('CIB-01/02/09 assisted-link delegation', () => {
     await customerPage.close();
   });
 
-  test('CIB-02 a signed-out customer must sign in and then authorize', async ({
+  test(
+    'CIB-02 a signed-out customer must sign in and then authorize',
+    {
+      annotation: {
+        type: 'subtitle',
+        description:
+          'The same delegation when Alice has no live session. She must authenticate before ' +
+          'she is allowed to say yes, so the flow cannot be silently completed by whoever ' +
+          'happens to be at the browser.',
+      },
+    },
+    async ({
     meta,
     customerContext,
     staffContext,
@@ -294,7 +317,18 @@ test.describe('CIB-01/02/09 assisted-link delegation', () => {
     await teller.close();
   });
 
-  test('CIB-09 the binding message and short code match on both sides', async ({
+  test(
+    'CIB-09 the binding message and short code match on both sides',
+    {
+      annotation: {
+        type: 'subtitle',
+        description:
+          'Anti-phishing. The teller screen and the customer device must show the SAME ' +
+          'binding message and short code, so a customer who is told a reassuring sentence ' +
+          'cannot be approving a different transaction than the one described to them.',
+      },
+    },
+    async ({
     meta,
     customerContext,
     staffContext,

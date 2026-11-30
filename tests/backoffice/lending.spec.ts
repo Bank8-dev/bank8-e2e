@@ -132,7 +132,7 @@ test.describe('LND-02..11 lending origination and servicing', () => {
     const created = await postJson(
       request,
       `${lending}/v1/loan-products`,
-      { name: `E2E Personal Loan ${Date.now()}`, description: 'e2e' },
+      { name: `E2E Personal Loan ${Date.now()}`,        description: 'e2e' },
       adminHeaders,
     );
     if (created.status >= 300) {
@@ -170,7 +170,17 @@ test.describe('LND-02..11 lending origination and servicing', () => {
     await admin.close();
   });
 
-  test('LND-02 a schedule preview writes nothing', async ({ meta, staffContext }) => {
+  test(
+    'LND-02 a schedule preview writes nothing',
+    {
+      annotation: {
+        type: 'subtitle',
+        description:
+          'A quote is a read. Producing a repayment schedule must not create a loan, a ' +
+          'schedule or any accounting artefact, or every enquiry becomes a real liability.',
+      },
+    },
+    async ({ meta, staffContext }) => {
     const admin = await openAdminSession(staffContext, meta);
     const lending = admin.proxy('bank8-lending');
     const request = staffContext.request;
@@ -199,7 +209,17 @@ test.describe('LND-02..11 lending origination and servicing', () => {
     await admin.close();
   });
 
-  test('LND-03 the schedule principal closes exactly', async ({ meta, staffContext }) => {
+  test(
+    'LND-03 the schedule principal closes exactly',
+    {
+      annotation: {
+        type: 'subtitle',
+        description:
+          'Amortisation arithmetic: the principal components must sum exactly to the amount ' +
+          'borrowed, with rounding landing in the final instalment rather than vanishing.',
+      },
+    },
+    async ({ meta, staffContext }) => {
     const admin = await openAdminSession(staffContext, meta);
     const lending = admin.proxy('bank8-lending');
     const principal = '12000.00';
@@ -230,7 +250,18 @@ test.describe('LND-02..11 lending origination and servicing', () => {
     await admin.close();
   });
 
-  test('LND-05/07/08 apply, approve, open, disburse', async ({ meta, staffContext }) => {
+  test(
+    'LND-05/07/08 apply, approve, open, disburse',
+    {
+      annotation: {
+        type: 'subtitle',
+        description:
+          'The origination chain a branch really performs, apply through disburse and ' +
+          'repay, with each step gated on the previous one so no money moves before ' +
+          'approval.',
+      },
+    },
+    async ({ meta, staffContext }) => {
     const admin = await openAdminSession(staffContext, meta);
     const lending = admin.proxy('bank8-lending');
     const request = staffContext.request;
@@ -305,7 +336,17 @@ test.describe('LND-02..11 lending origination and servicing', () => {
     await admin.close();
   });
 
-  test('LND-11 a repayment idempotency key posts once', async ({ meta, staffContext }) => {
+  test(
+    'LND-11 a repayment idempotency key posts once',
+    {
+      annotation: {
+        type: 'subtitle',
+        description:
+          'Retry safety on the money path. A flaky connection must never take a customer\'s ' +
+          'repayment twice.',
+      },
+    },
+    async ({ meta, staffContext }) => {
     const admin = await openAdminSession(staffContext, meta);
     const lending = admin.proxy('bank8-lending');
     const request = staffContext.request;

@@ -25,12 +25,23 @@ import {
   seedLedgerCustomer,
 } from '../../fixtures/seed.js';
 import { tenantAuthOrigin } from '../../fixtures/tenant.js';
-import { getJson, postJson } from '../../fixtures/api.js';
+import { getJson, getJsonRetrying, postJson, postJsonRetrying } from '../../fixtures/api.js';
 
 test.describe.configure({ mode: 'serial' });
 
 test.describe('ACC-01..09 accounting', () => {
-  test('ACC-01 the chart of accounts is a tree and protects history', async ({
+  test(
+    'ACC-01 the chart of accounts is a tree and protects history',
+    {
+      annotation: {
+        type: 'subtitle',
+        description:
+          'Chart hygiene: accounts form a tree so statement roll-ups are possible, and ' +
+          'retiring one hides it from new postings without deleting the history journal ' +
+          'lines still reference.',
+      },
+    },
+    async ({
     meta,
     staffContext,
   }) => {
@@ -49,11 +60,11 @@ test.describe('ACC-01..09 accounting', () => {
     // fresh env. The scenario therefore exercises the operator path an
     // accounting admin actually uses. (Documented in SCENARIOS.md §11.)
     const rootCode = `1${Date.now().toString().slice(-5)}`;
-    const root = await postJson(request, `${accounting}/v1/gl-accounts`, {
+    const root = await postJsonRetrying(request, `${accounting}/v1/gl-accounts`, {
       code: rootCode,
       name: 'E2E Assets',
       account_type: 'asset',
-      description: 'chart root',
+        description: 'chart root',
     }, adminHeaders);
     expect(
       root.status,
@@ -65,7 +76,7 @@ test.describe('ACC-01..09 accounting', () => {
 
     // A child hangs off the parent - the chart is a TREE, and the parent link
     // is what makes roll-ups and statement subtotals possible.
-    const child = await postJson(request, `${accounting}/v1/gl-accounts`, {
+    const child = await postJsonRetrying(request, `${accounting}/v1/gl-accounts`, {
       code: `${rootCode}.01`,
       name: 'E2E Current Accounts',
       account_type: 'asset',
@@ -73,7 +84,7 @@ test.describe('ACC-01..09 accounting', () => {
     }, adminHeaders);
     expect(child.status, 'adding a child account must be accepted').toBeLessThan(300);
 
-    const coa = await getJson(request, `${accounting}/v1/gl-accounts`, adminHeaders);
+    const coa = await getJsonRetrying(request, `${accounting}/v1/gl-accounts`, adminHeaders);
     expect(
       coa.status,
       `the chart of accounts must be readable, got ${coa.status}: ` +
@@ -106,7 +117,7 @@ test.describe('ACC-01..09 accounting', () => {
       adminHeaders,
     );
     expect(retired.status, 'deactivating a GL account must be accepted').toBeLessThan(300);
-    const after = await getJson(request, `${accounting}/v1/gl-accounts`, adminHeaders);
+    const after = await getJsonRetrying(request, `${accounting}/v1/gl-accounts`, adminHeaders);
     const stillThere = asArray<Record<string, unknown>>(after.body).some(
       (a) => String(a.id) === String(childRow?.id),
     );
@@ -115,17 +126,23 @@ test.describe('ACC-01..09 accounting', () => {
     await admin.close();
   });
 
-  // BLOCKED at the service: `bank8-accounting` declares
-  // `project_journal_entry` on `bank8:ledger:posting:created` and
-  // `seed_chart_of_accounts` on `sentin8:sys:service:updated` in
-  // `service-registration.json`, but the crate contains NO Bus consumer at all
-  // (`src/` has no subscribe/consume path and no such action handler), and no
-  // consumer group is registered in Bus. So a committed ledger posting is
-  // accepted and then never projects: the journal, trial balance and the
-  // statements stay empty no matter how long a client waits. This is a product
-  // gap, not a timing one - the scenario is executable once the projector
-  // exists.
-  test.fixme('ACC-03/04 a posting projects to exactly one balanced journal entry', async ({
+  // The projection is live: `bank8-accounting` now embeds the consumer
+  // declared in `service-registration.json` (src/worker.rs - an in-process SSE
+  // consumer on the `ledger` family, group `bank8:accounting:project`). The
+  // spec seeds its own chart + mapping rules because no env-init seed exists,
+  // which is what an accounting operator would do on a fresh environment.
+  test(
+    'ACC-03/04 a posting projects to exactly one balanced journal entry',
+    {
+      annotation: {
+        type: 'subtitle',
+        description:
+          'Exactly-once projection. One ledger posting must produce ONE balanced journal ' +
+          'entry, because a duplicate or unbalanced entry silently corrupts every ' +
+          'downstream report.',
+      },
+    },
+    async ({
     meta,
     staffContext,
   }) => {
@@ -152,6 +169,31 @@ test.describe('ACC-01..09 accounting', () => {
     const from = await openAccount(request, ledger, customerId, checking.id, 'Acc Checking', seedHeaders);
     const to = await openAccount(request, ledger, customerId, savings.id, 'Acc Savings', seedHeaders);
 
+    // The projection maps a ledger instruction to GL accounts through
+    // `mapping_rules`, and NOTHING seeds them (no env-init handler), so the
+    // scenario configures the pair an accounting operator would: two GL
+    // accounts and one TRANSFER_OUT rule. Without this the entry lands
+    // `unmapped` with no lines, and "balanced" is vacuously true.
+    const glDebit = await postJsonRetrying(request, `${accounting}/v1/gl-accounts`, {
+      code: `4${Date.now().toString().slice(-5)}`,
+      name: 'E2E Transfers Out',
+      account_type: 'expense',
+    }, seedHeaders);
+    expect(glDebit.status, 'creating the debit GL account must succeed').toBeLessThan(300);
+    const glCredit = await postJsonRetrying(request, `${accounting}/v1/gl-accounts`, {
+      code: `2${Date.now().toString().slice(-5)}`,
+      name: 'E2E Transfers In',
+      account_type: 'income',
+    }, seedHeaders);
+    expect(glCredit.status, 'creating the credit GL account must succeed').toBeLessThan(300);
+    const rule = await postJsonRetrying(request, `${accounting}/v1/mapping-rules`, {
+      product_type: 'current_account',
+      instruction_type: 'TRANSFER_OUT',
+      debit_gl_account_id: (glDebit.body as { id: string }).id,
+      credit_gl_account_id: (glCredit.body as { id: string }).id,
+    }, seedHeaders);
+    expect(rule.status, 'creating the TRANSFER_OUT mapping rule must succeed').toBeLessThan(300);
+
     const moved = await postJson(request, `${ledger}/v1/postings`, {
       // `batch_id` is REQUIRED by the ledger's posting contract (it is the
       // batch identity the idempotency key is scoped to), so omitting it is a
@@ -175,7 +217,7 @@ test.describe('ACC-01..09 accounting', () => {
     const deadline = Date.now() + 20_000;
     let entries: Array<Record<string, unknown>> = [];
     while (Date.now() < deadline) {
-      const journal = await getJson(request, `${accounting}/v1/journal-entries`);
+      const journal = await getJsonRetrying(request, `${accounting}/v1/journal-entries`);
       entries = asArray<Record<string, unknown>>(journal.body);
       if (entries.length > 0) break;
       await new Promise((r) => setTimeout(r, 500));
@@ -208,21 +250,23 @@ test.describe('ACC-01..09 accounting', () => {
     await admin.close();
   });
 
-  // BLOCKED at the service: `bank8-accounting` declares
-  // `project_journal_entry` on `bank8:ledger:posting:created` and
-  // `seed_chart_of_accounts` on `sentin8:sys:service:updated` in
-  // `service-registration.json`, but the crate contains NO Bus consumer at all
-  // (`src/` has no subscribe/consume path and no such action handler), and no
-  // consumer group is registered in Bus. So a committed ledger posting is
-  // accepted and then never projects: the journal, trial balance and the
-  // statements stay empty no matter how long a client waits. This is a product
-  // gap, not a timing one - the scenario is executable once the projector
-  // exists.
-  test.fixme('ACC-06 the trial balance proves debits equal credits', async ({ meta, staffContext }) => {
+  // The trial balance reads the totals the projection maintains, so it runs
+  // once ACC-03/04 has posted balanced lines through the worker.
+  test(
+    'ACC-06 the trial balance proves debits equal credits',
+    {
+      annotation: {
+        type: 'subtitle',
+        description:
+          'The accounting plane\'s own proof: if total debits and credits disagree, nothing ' +
+          'else the service reports can be trusted.',
+      },
+    },
+    async ({ meta, staffContext }) => {
     const admin = await openAdminSession(staffContext, meta);
     const accounting = admin.proxy('bank8-accounting');
 
-    const tb = await getJson(staffContext.request, `${accounting}/v1/trial-balance`);
+    const tb = await getJsonRetrying(staffContext.request, `${accounting}/v1/trial-balance`);
     if (tb.status === 409) {
       // A 409 here is the designed loud failure for an imbalanced book. That
       // is a real finding, so surface it rather than treat it as a pass.
@@ -243,7 +287,17 @@ test.describe('ACC-01..09 accounting', () => {
     await admin.close();
   });
 
-  test('ACC-09 the period-close endpoint is absent (documented gap)', async ({
+  test(
+    'ACC-09 the period-close endpoint is absent (documented gap)',
+    {
+      annotation: {
+        type: 'subtitle',
+        description:
+          'A documented gap asserted on purpose: period close must answer 404/405 until it ' +
+          'is really implemented, and this test turns red the moment that changes.',
+      },
+    },
+    async ({
     meta,
     staffContext,
   }) => {

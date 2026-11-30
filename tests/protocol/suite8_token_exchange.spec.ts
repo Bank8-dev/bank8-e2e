@@ -27,7 +27,17 @@ const httpClient = new APIClient({ baseURL: '' });
 const LEDGER_AUDIENCE = verticalServiceURL('bank8-ledger');
 
 test.describe('Suite 8 - RFC 8693 Token Exchange', () => {
-  test('TE1 discovery advertises token-exchange grant type', async () => {
+  test(
+    'TE1 discovery advertises token-exchange grant type',
+    {
+      annotation: {
+        type: 'subtitle',
+        description:
+          'Clients only attempt RFC 8693 if discovery advertises it, so the grant must be ' +
+          'declared before any delegation flow can work.',
+      },
+    },
+    async () => {
     logStep('[suite8] TE1: discovery → expect grant_types_supported includes token-exchange');
     const r = await httpClient.get(`${Auth8URL}/.well-known/openid-configuration`);
     expect(r.status).toBe(200);
@@ -44,7 +54,17 @@ test.describe('Suite 8 - RFC 8693 Token Exchange', () => {
 // calls reach the grant validation the tests exercise.
 const PUBLIC_CLIENT = 'sentin8-cli';
 
-  test('TE2 token-exchange without subject_token returns 400', async () => {
+  test(
+    'TE2 token-exchange without subject_token returns 400',
+    {
+      annotation: {
+        type: 'subtitle',
+        description:
+          'Exchange without a subject is meaningless, and must be refused at the edge ' +
+          'rather than interpreted.',
+      },
+    },
+    async () => {
     logStep('[suite8] TE2: token-exchange w/o subject_token → expect 400');
     const r = await httpClient.postForm(`${Auth8URL}/oauth/token`, {
       client_id: PUBLIC_CLIENT,
@@ -57,7 +77,17 @@ const PUBLIC_CLIENT = 'sentin8-cli';
     expect(r.body).toContain('subject_token');
   });
 
-  test('TE3 token-exchange with invalid subject_token returns 400', async () => {
+  test(
+    'TE3 token-exchange with invalid subject_token returns 400',
+    {
+      annotation: {
+        type: 'subtitle',
+        description:
+          'An unverifiable subject must not be exchanged, or impersonation becomes a ' +
+          'formatting exercise.',
+      },
+    },
+    async () => {
     logStep('[suite8] TE3: token-exchange w/ invalid subject_token → expect 400 (access_token exchange replaced by Delegation Gateway)');
     const r = await httpClient.postForm(`${Auth8URL}/oauth/token`, {
       client_id: PUBLIC_CLIENT,
@@ -70,7 +100,17 @@ const PUBLIC_CLIENT = 'sentin8-cli';
     expect(r.status).toBe(400);
   });
 
-  test('TE4 token-exchange without requested_tenancy.org_id returns 400', async () => {
+  test(
+    'TE4 token-exchange without requested_tenancy.org_id returns 400',
+    {
+      annotation: {
+        type: 'subtitle',
+        description:
+          'Exchange decides which tenant the new token acts in, so an unspecified tenancy ' +
+          'must be refused instead of guessed.',
+      },
+    },
+    async () => {
     logStep('[suite8] TE4: token-exchange w/o requested_tenancy.org_id → expect 400 or 401');
     // Use a dummy token - the handler should fail before verifying it
     // if org_id is missing. But since verification happens first, we
@@ -86,7 +126,17 @@ const PUBLIC_CLIENT = 'sentin8-cli';
     expect([400, 401]).toContain(r.status);
   });
 
-  test('TE5 token-exchange with wrong subject_token_type returns 400', async () => {
+  test(
+    'TE5 token-exchange with wrong subject_token_type returns 400',
+    {
+      annotation: {
+        type: 'subtitle',
+        description:
+          'The subject type tells the issuer how to read the token; the wrong type must be ' +
+          'refused rather than mis-parsed.',
+      },
+    },
+    async () => {
     logStep('[suite8] TE5: token-exchange w/ wrong subject_token_type → expect 400');
     const r = await httpClient.postForm(`${Auth8URL}/oauth/token`, {
       client_id: PUBLIC_CLIENT,
@@ -106,7 +156,17 @@ const PUBLIC_CLIENT = 'sentin8-cli';
   // The tests below verify the protocol-level behavior that doesn't
   // require a live session.
 
-  test('TE6 unsupported grant_type still returns 400', async () => {
+  test(
+    'TE6 unsupported grant_type still returns 400',
+    {
+      annotation: {
+        type: 'subtitle',
+        description:
+          'Unknown grants must keep failing as before, so adding token-exchange does not ' +
+          'widen what the token endpoint accepts.',
+      },
+    },
+    async () => {
     logStep('[suite8] TE6: invalid grant_type → expect 400 "unsupported grant_type"');
     const r = await httpClient.postForm(`${Auth8URL}/oauth/token`, {
       client_id: PUBLIC_CLIENT,
@@ -125,7 +185,18 @@ const PUBLIC_CLIENT = 'sentin8-cli';
     expect(grantRejected, `TE6 expected a grant rejection, got: ${r.body}`).toBe(true);
   });
 
-  test('TE7 token-exchange grant type is accepted (not rejected as unsupported)', async () => {
+  test(
+    'TE7 token-exchange grant type is accepted (not rejected as unsupported)',
+    {
+      annotation: {
+        type: 'subtitle',
+        description:
+          'The positive control for the whole suite: the grant reaches a real decision, so ' +
+          'the rejections above are about the request and not about the grant being ' +
+          'unimplemented.',
+      },
+    },
+    async () => {
     logStep('[suite8] TE7: token-exchange grant recognized → expect 400 about subject_token, not unsupported');
     // Even with invalid params, the grant type itself should be recognized
     // (the error should be about missing subject_token, not unsupported grant_type)

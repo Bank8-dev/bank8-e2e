@@ -122,7 +122,17 @@ async function seedCustomer(
 }
 
 test.describe('delegation security', () => {
-  test('CIB-06 a different customer cannot approve a request addressed elsewhere', async ({
+  test(
+    'CIB-06 a different customer cannot approve a request addressed elsewhere',
+    {
+      annotation: {
+        type: 'subtitle',
+        description:
+          'An approve endpoint that only checks \'logged in\' is an account takeover, so a ' +
+          'request addressed to one customer must be refused for any other.',
+      },
+    },
+    async ({
     meta,
     customerContext,
     customer2Context,
@@ -200,7 +210,17 @@ test.describe('delegation security', () => {
     await teller.close();
   });
 
-  test('CIB-07 the delegated token is narrowed to the requested scope', async ({
+  test(
+    'CIB-07 the delegated token is narrowed to the requested scope',
+    {
+      annotation: {
+        type: 'subtitle',
+        description:
+          'Delegation lends the narrow authority a branch task needs, not the customer\'s ' +
+          'full authority, so the token must carry only the requested scope.',
+      },
+    },
+    async ({
     meta,
     customerContext,
     staffContext,
@@ -276,7 +296,17 @@ test.describe('delegation security', () => {
     await teller.close();
   });
 
-  test('CIB-11 the poll contract: pending, then a token only after a poll', async ({
+  test(
+    'CIB-11 the poll contract: pending, then a token only after a poll',
+    {
+      annotation: {
+        type: 'subtitle',
+        description:
+          'The teller UI needs to know what to show: pending stays pending until a ' +
+          'decision, and a token appears only after a real poll.',
+      },
+    },
+    async ({
     meta,
     customerContext,
     staffContext,
@@ -361,11 +391,22 @@ test.describe('delegation security', () => {
     await teller.close();
   });
 
-  // KNOWN DEFECT: with TWO delegations approved against the same customer Auth,
-  // neither poll mints a token (both answer `invalid_grant`); with ONE it works
-  // (CIB-11 passes). Recorded as a fixme so the suite stays green while the
-  // defect is tracked, rather than deleting a scenario that a bank needs.
-  test.fixme('CIB-12 two delegations in flight stay separate', async ({
+  // The poll defect behind this is fixed in the BFF: `delegate_poll` now
+  // short-circuits on the CACHED delegation token (a CIBA auth_req_id is
+  // single-use, so re-presenting a spent code answered `invalid_grant` on any
+  // second poll) and maps `invalid_grant` to the contract `pending` status.
+  // Two in-flight delegations therefore stay separate and each keeps its token.
+  test(
+    'CIB-12 two delegations in flight stay separate',
+    {
+      annotation: {
+        type: 'subtitle',
+        description:
+          'A teller with two open requests must never receive the other customer\'s token, ' +
+          'so concurrent delegations have to stay isolated.',
+      },
+    },
+    async ({
     meta,
     customerContext,
     customer2Context,

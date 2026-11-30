@@ -175,7 +175,17 @@ test.describe('BRN-01..19 branch cash control', () => {
     await admin.close();
   });
 
-  test('BRN-01/02 an office has a hierarchy and a teller', async ({ meta, staffContext }) => {
+  test(
+    'BRN-01/02 an office has a hierarchy and a teller',
+    {
+      annotation: {
+        type: 'subtitle',
+        description:
+          'The branch org chart: offices nest and a teller belongs to one office, which is ' +
+          'what scopes a cash drawer to the right place.',
+      },
+    },
+    async ({ meta, staffContext }) => {
     const admin = await openAdminSession(staffContext, meta);
     const branch = admin.proxy('bank8-branch');
     adminHeaders = { Authorization: `Bearer ${admin.bffSession}`, ...admin.mutationHeaders };
@@ -199,7 +209,17 @@ test.describe('BRN-01..19 branch cash control', () => {
     await admin.close();
   });
 
-  test('BRN-04 open a cashier session with a zero drawer', async ({ meta, staffContext }) => {
+  test(
+    'BRN-04 open a cashier session with a zero drawer',
+    {
+      annotation: {
+        type: 'subtitle',
+        description:
+          'A shift opens empty. The float a teller starts with is a recorded movement, not ' +
+          'a magic opening balance, or the drawer never reconciles.',
+      },
+    },
+    async ({ meta, staffContext }) => {
     const admin = await openAdminSession(staffContext, meta);
     const branch = admin.proxy('bank8-branch');
     adminHeaders = { Authorization: `Bearer ${admin.bffSession}`, ...admin.mutationHeaders };
@@ -222,7 +242,17 @@ test.describe('BRN-01..19 branch cash control', () => {
     await admin.close();
   });
 
-  test('BRN-05/06 the drawer follows cash in and out', async ({ meta, staffContext }) => {
+  test(
+    'BRN-05/06 the drawer follows cash in and out',
+    {
+      annotation: {
+        type: 'subtitle',
+        description:
+          'The drawer arithmetic auditors check: cash in raises expected cash, cash out ' +
+          'lowers it, and the expected figure tracks the movements exactly.',
+      },
+    },
+    async ({ meta, staffContext }) => {
     const admin = await openAdminSession(staffContext, meta);
     const branch = admin.proxy('bank8-branch');
     adminHeaders = { Authorization: `Bearer ${admin.bffSession}`, ...admin.mutationHeaders };
@@ -297,13 +327,23 @@ test.describe('BRN-01..19 branch cash control', () => {
     await admin.close();
   });
 
-  test('BRN-09 a movement reference is idempotent', async ({ meta, staffContext }) => {
+  test(
+    'BRN-09 a movement reference is idempotent',
+    {
+      annotation: {
+        type: 'subtitle',
+        description:
+          'Double-posting protection at the till. A teller will retry a stuck screen, so ' +
+          'the same movement reference must move money once.',
+      },
+    },
+    async ({ meta, staffContext }) => {
     const admin = await openAdminSession(staffContext, meta);
     const branch = admin.proxy('bank8-branch');
     adminHeaders = { Authorization: `Bearer ${admin.bffSession}`, ...admin.mutationHeaders };
     const request = staffContext.request;
     if (!drawerAccountId) {
-      test.info().annotations.push({ type: 'blocked', description: 'no drawer account' });
+      test.info().annotations.push({ type: 'blocked',        description: 'no drawer account' });
       await admin.close();
       return;
     }
@@ -345,7 +385,17 @@ test.describe('BRN-01..19 branch cash control', () => {
     await admin.close();
   });
 
-  test('BRN-12 closing with zero variance records nothing outstanding', async ({
+  test(
+    'BRN-12 closing with zero variance records nothing outstanding',
+    {
+      annotation: {
+        type: 'subtitle',
+        description:
+          'Counting exactly what the system expected leaves nothing outstanding, so the ' +
+          'session ends clean instead of parked as a variance someone must chase.',
+      },
+    },
+    async ({
     meta,
     staffContext,
   }) => {
@@ -389,7 +439,17 @@ test.describe('BRN-01..19 branch cash control', () => {
     await admin.close();
   });
 
-  test('BRN-16/17 a vault transfer is two-phase', async ({ meta, staffContext }) => {
+  test(
+    'BRN-16/17 a vault transfer is two-phase',
+    {
+      annotation: {
+        type: 'subtitle',
+        description:
+          'Cash in transit is not cash in the vault. Booking the credit on send alone would ' +
+          'count notes that are still in an armoured van.',
+      },
+    },
+    async ({ meta, staffContext }) => {
     const admin = await openAdminSession(staffContext, meta);
     const branch = admin.proxy('bank8-branch');
     adminHeaders = { Authorization: `Bearer ${admin.bffSession}`, ...admin.mutationHeaders };
