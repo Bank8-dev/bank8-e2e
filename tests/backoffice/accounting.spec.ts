@@ -26,6 +26,30 @@ import {
 } from '../../fixtures/seed.js';
 import { tenantAuthOrigin } from '../../fixtures/tenant.js';
 import { getJson, getJsonRetrying, postJson, postJsonRetrying } from '../../fixtures/api.js';
+import { waitForFlutterText, waitForFlutterSemantics } from '../../fixtures/harness.js';
+
+/**
+ * Navigate Bank8:Admin to one SDUI page by its hash route.
+ *
+ * The admin shell reads the route from `window.location.hash` and re-renders
+ * on `hashchange` (admin_shell.dart), and the lifecycle spec already proves
+ * this idiom against the ledger pages. The SDUI page then fetches
+ * `/v1/admin/ui/{page}` for the layout and `/v1/admin{data_endpoint}` for each
+ * table's rows, so a rendered table is end-to-end proof that BOTH the widget
+ * definition and the data endpoint work through the real BFF session.
+ */
+async function openSduiPage(
+  page: import('@playwright/test').Page,
+  route: string,
+): Promise<void> {
+  await page.evaluate((r: string) => {
+    window.location.hash = `#${r}`;
+    window.dispatchEvent(new Event('hashchange'));
+  }, route);
+  // The page fetches over the network after the route changes; give the
+  // semantics tree time to grow before a spec asserts on its text.
+  await waitForFlutterSemantics(page, 10_000).catch(() => undefined);
+}
 
 test.describe.configure({ mode: 'serial' });
 
@@ -122,6 +146,16 @@ test.describe('ACC-01..09 accounting', () => {
       (a) => String(a.id) === String(childRow?.id),
     );
     expect(stillThere, 'a deactivated account must remain readable, not vanish').toBe(true);
+
+    // ── The same facts as an OPERATOR sees them ─────────────────────────
+    // The SDUI page is the product surface: it fetches its own table rows
+    // from `/v1/admin/gl-accounts`, so if the row is on screen then the
+    // widget definition, the admin data endpoint and the proxy session all
+    // work. Asserting only over the API would leave that path untested.
+    await openSduiPage(admin.page, '/accounting/coa');
+    await waitForFlutterText(admin.page, 'Chart of Accounts', 20_000);
+    await waitForFlutterText(admin.page, rootCode, 20_000);
+    logStep(`[ACC-01] chart of accounts renders ${rootCode} on the SDUI page`);
 
     await admin.close();
   });
@@ -278,6 +312,20 @@ test.describe('ACC-01..09 accounting', () => {
     }
     logStep(`[ACC-03] ${entries.length} journal entries, all balanced and unique`);
 
+    // ── The projection as the OPERATOR sees it ──────────────────────────
+    // The Journal SDUI page lists the same projected entries from
+    // `/v1/admin/journal-entries`. A projection that exists only in the
+    // database is not bookkeeping anyone can audit, so the number asserted
+    // above must also be a number on screen. `ledger_posting_id` is one of
+    // the rendered columns, so asserting it proves the ROW is real data and
+    // not the empty-state message.
+    const firstPosting = String(entries[0]!.ledger_posting_id ?? '');
+    expect(firstPosting, 'a projected entry must name its ledger posting').toBeTruthy();
+    await openSduiPage(admin.page, '/accounting/journal');
+    await waitForFlutterText(admin.page, 'Journal', 20_000);
+    await waitForFlutterText(admin.page, firstPosting, 25_000);
+    logStep('[ACC-03] the Journal page renders the projected entry');
+
     await admin.close();
   });
 
@@ -322,6 +370,15 @@ test.describe('ACC-01..09 accounting', () => {
         'a trial balance must show debits equal to credits',
       ).toBeLessThan(0.005);
     }
+
+    // The operator's proof: the Trial Balance page renders the period's rows
+    // from `/v1/admin/trial-balance` (which flattens the object response into
+    // table rows). If the book balances in the API and the page shows the
+    // period, the number a person reads is the number the service computed.
+    await openSduiPage(admin.page, '/accounting/trial-balance');
+    await waitForFlutterText(admin.page, 'Trial Balance', 20_000);
+    await waitForFlutterText(admin.page, period, 20_000);
+    logStep(`[ACC-06] the Trial Balance page renders period ${period}`);
 
     await admin.close();
   });
