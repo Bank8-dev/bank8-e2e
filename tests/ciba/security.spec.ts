@@ -490,6 +490,16 @@ async function readAccountNicknames(
     failOnStatusCode: false,
   });
   expect(res.status()).toBe(200);
-  const body = (await res.json()) as { data?: Array<{ nickname?: string }> };
-  return (body.data ?? []).map((a) => a.nickname ?? '');
+  const body = (await res.json()) as unknown;
+  // The ledger list answers with the BARE array; the envelope shapes
+  // ({data:[...]}, {data:{accounts:[...]}}) are accepted too, so a proxy
+  // change never turns a real read into a silent zero.
+  const unwrap = (v: unknown): Array<{ nickname?: string }> => {
+    if (Array.isArray(v)) return v as Array<{ nickname?: string }>;
+    const data = (v as { data?: unknown })?.data;
+    if (Array.isArray(data)) return data as Array<{ nickname?: string }>;
+    const nested = (data as { accounts?: unknown })?.accounts;
+    return Array.isArray(nested) ? (nested as Array<{ nickname?: string }>) : [];
+  };
+  return unwrap(body).map((a) => a.nickname ?? '');
 }

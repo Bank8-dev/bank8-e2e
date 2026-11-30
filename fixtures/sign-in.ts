@@ -464,7 +464,20 @@ export async function staffSignIn(
       const usedDom = await signInViaDom(page, persona.email, persona.password!);
       if (!usedDom) {
         logStep('[sign-in] no DOM inputs - using the Flutter semantics path');
-        await waitForFlutterText(page, 'Email', 10_000);
+        // The Auth UI is a Flutter app too: on a cold boot its first paint
+        // (and the semantics tree these helpers read) can take far longer
+        // than the DOM path - especially with the whole fleet resident and
+        // a browser already running. Wait longer, and reload once before
+        // failing; a genuine auth-host misroute is caught above and never
+        // retried.
+        try {
+          await waitForFlutterText(page, 'Email', 30_000);
+        } catch {
+          logStep('[sign-in] auth form not published yet - reloading once');
+          await page.reload({ waitUntil: 'domcontentloaded', timeout: 30_000 });
+          await waitForFlutterSemantics(page, 15_000);
+          await waitForFlutterText(page, 'Email', 30_000);
+        }
         await signInOnAuth8(page, persona.email, persona.password!);
       }
       await waitForStaffShell(page, 30_000);

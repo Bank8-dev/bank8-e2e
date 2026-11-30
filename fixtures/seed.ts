@@ -597,6 +597,33 @@ export async function openAccountViaApp(
       }
     }
   }
+  // Last resort: the POST may have SUCCEEDED while the app failed to pop or
+  // publish the confirmation (CanvasKit can drop the SnackBar and lags the
+  // semantics tree). The page's own session can ask the same proxy the app
+  // itself calls - a real create must never be reported as a failure, and a
+  // missing account never as a success.
+  try {
+    const origin = new URL(page.url()).origin;
+    const res = await page.request.get(
+      `${origin}/proxy/bank8-ledger/v1/accounts`,
+      { failOnStatusCode: false },
+    );
+    if (res.ok()) {
+      const body = (await res.json().catch(() => undefined)) as unknown;
+      const rows = Array.isArray(body)
+        ? body
+        : Array.isArray((body as { data?: unknown })?.data)
+          ? ((body as { data: unknown[] }).data)
+          : [];
+      if (rows.some((r) => (r as { nickname?: string }).nickname === nickname)) {
+        logStep(`[seed] account '${nickname}' exists per the app API (UI confirmation lost)`);
+        return;
+      }
+    }
+  } catch {
+    // fall through to the honest failure below
+  }
+
   throw new Error(
     `opening '${nickname}' in the app did not confirm; page said: ` +
       (await getFlutterTexts(page).catch(() => [] as string[])).slice(0, 12).join(' | '),
