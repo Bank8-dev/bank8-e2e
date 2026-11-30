@@ -186,13 +186,38 @@ test.describe('ACC-01..09 accounting', () => {
       account_type: 'income',
     }, seedHeaders);
     expect(glCredit.status, 'creating the credit GL account must succeed').toBeLessThan(300);
+
+    // A rule is unique per (product, instruction, priority), and a run
+    // REUSES its environment across restarts (the run id persists in
+    // `.tmp/run-id`), so a rule from a previous run in the window can
+    // already exist at the default priority. Find-or-create, the way an
+    // operator would: on the documented 409, adopt the existing rule for
+    // the pair rather than failing.
     const rule = await postJsonRetrying(request, `${accounting}/v1/mapping-rules`, {
       product_type: 'current_account',
       instruction_type: 'TRANSFER_OUT',
       debit_gl_account_id: (glDebit.body as { id: string }).id,
       credit_gl_account_id: (glCredit.body as { id: string }).id,
     }, seedHeaders);
-    expect(rule.status, 'creating the TRANSFER_OUT mapping rule must succeed').toBeLessThan(300);
+    if (rule.status === 409) {
+      const listed = await getJsonRetrying(request, `${accounting}/v1/mapping-rules`, seedHeaders);
+      expect(listed.status, 'listing mapping rules must succeed').toBeLessThan(300);
+      const hit = (listed.body as Array<{
+        debit_gl_account_id: string;
+        credit_gl_account_id: string;
+      }>).find(
+        (r) =>
+          r.debit_gl_account_id === (glDebit.body as { id: string }).id &&
+          r.credit_gl_account_id === (glCredit.body as { id: string }).id,
+      );
+      expect(
+        hit,
+        'a 409 must mean OUR pair already exists, not somebody else\'s',
+      ).toBeDefined();
+      logStep('[ACC-03] TRANSFER_OUT rule already exists from a previous run - reusing');
+    } else {
+      expect(rule.status, 'creating the TRANSFER_OUT mapping rule must succeed').toBeLessThan(300);
+    }
 
     const moved = await postJson(request, `${ledger}/v1/postings`, {
       // `batch_id` is REQUIRED by the ledger's posting contract (it is the
