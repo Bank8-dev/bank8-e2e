@@ -22,7 +22,7 @@
 
 import { type APIRequestContext, expect } from '@playwright/test';
 
-import { getJson, postJson, postJsonRetrying, type JsonResponse } from './api.js';
+import { getJson, getJsonRetrying, postJson, postJsonRetrying, type JsonResponse } from './api.js';
 import { logStep } from './log.js';
 
 /** The persona fields a sign-up needs. */
@@ -77,16 +77,26 @@ export async function seedLedgerCustomer(
   email?: string,
   headers?: Record<string, string>,
   authUserId?: string,
+  envId?: string,
 ): Promise<string> {
   const auth: Record<string, string> = headers ? { ...headers } : {};
+  // Pin the target environment when the caller names one. A staff token read
+  // through the ADMIN BFF proxy resolves `x-sentin8-env-id` to the ADMIN
+  // instance's env, which is NOT the prod env the payment data lives in - the
+  // customer would be written to the wrong book while cardholders are created
+  // in prod, and `create_cardholder` then references a foreign-env customer.
+  // `?env_id=` is honoured for staff tokens (org-validated) and scopes both
+  // the write and the list read to the SAME environment.
+  const q = envId ? `?env_id=${encodeURIComponent(envId)}` : '';
+  const createUrl = `${ledgerBase}/v1/customers${q}`;
   // Retrying variant: the ledger host's certificate is minted on demand, and a
   // brand-new run hits the BFF's forward client mid-mint (502 "error sending
   // request for url"). A customer create carries no idempotency key, but it is
   // naturally idempotent by the unique-email rule, so a retry is absorbed.
   const res: JsonResponse = await postJsonRetrying(
     request,
-    `${ledgerBase}/v1/customers`,
-    { display_name: displayName, ...(email ? { email } : {}) },
+    createUrl,
+    { display_name: displayName, ...(email ? { email } : {}), ...(envId ? { env_id: envId } : {}) },
     auth,
   );
   // 409 = already present; the list lookup below resolves the id in that case.
@@ -107,53 +117,49 @@ export async function seedLedgerCustomer(
   // row itself on a customer's first sign-in (`ensureLedgerCustomer`), and it is
   // created WITHOUT an email - so an email lookup alone answers "not found" and
   // this helper used to fail on the second customer in a run. Resolve by the
-  // Auth identity instead, which is the real key.
-  const rows = await listCustomers(request, ledgerBase, headers ?? {});
-  const byIdentity = authUserId
-    ? rows.find((r) => (r.sentin8_auth_user_id ?? '') === authUserId)
-    : undefined;
-  const emailMatches = email
-    ? rows.filter((r) => (r.email ?? '').toLowerCase() === email.toLowerCase())
-    : [];
-  // Two customers with the same email in the SAME env means the seed is
-  // looking at a book it did not write to: a previous run in another env left
-  // a row, the list is env-scoped, and picking the wrong one sends a
-  // `customer_id` that the account-create authorisation can never match.
-  // Prefer the identity match (the real key), then the email, and say so.
-  const byEmail = emailMatches.length === 1 ? emailMatches[0] : undefined;
-  if (emailMatches.length > 1 && !byIdentity) {
-    logStep(
-      `[seed] ${emailMatches.length} customers share ${email} in this env - ` +
-        'resolving by auth identity only',
-    );
+  // Auth identity (the real key) or the email, preferring the identity match.
+  //
+  // The lookup is retried: right after a fresh-org install the ledger can be
+  // cold (TLS cert mint 502 / policy warm-up 403), and an empty list is then a
+  // RACE, not an answer. Poll for the customer to appear within a bounded
+  // window before concluding it is absent.
+  let visible = await listCustomers(request, ledgerBase, headers ?? {}, envId);
+  const found = (): boolean =>
+    visible.some((r) => (!!authUserId && (r.sentin8_auth_user_id ?? '') === authUserId)) ||
+    (!!email &&
+      visible.filter((r) => (r.email ?? '').toLowerCase() === email.toLowerCase()).length === 1);
+  for (let attempt = 0; attempt < 12 && !found(); attempt++) {
+    await new Promise((r) => setTimeout(r, 500));
+    visible = await listCustomers(request, ledgerBase, headers ?? {}, envId);
   }
 
-  // The resolved row must belong to the book this call is WRITING to.
-  //
-  // The same person is provisioned per environment, so an email lookup can
-  // return a row from a different env. Handing that id to account-create
-  // fails with a row-level security violation, which reads like a tenancy bug
-  // rather than "wrong customer". `listCustomers` is already env-scoped (the
-  // ledger filters by the request's tenant), so a row that is NOT in that list
-  // is proof the id came from elsewhere - check membership, not the response
-  // body, which the 409 path does not populate.
-  const candidate = byIdentity?.id ?? byEmail?.id ?? '';
-  if (candidate && !rows.some((r) => r.id === candidate)) {
+  // Prefer the Auth-identity match (the real key), then a UNIQUE email match.
+  // Two customers with the same email means the seed is looking at a book it
+  // did not write to, so the identity match must win there.
+  const visibleByIdentity = authUserId
+    ? visible.find((r) => (r.sentin8_auth_user_id ?? '') === authUserId)
+    : undefined;
+  const visibleByEmail =
+    email && visible.filter((r) => (r.email ?? '').toLowerCase() === email.toLowerCase()).length === 1
+      ? visible.find((r) => (r.email ?? '').toLowerCase() === email.toLowerCase())
+      : undefined;
+  const candidate = visibleByIdentity?.id ?? visibleByEmail?.id ?? '';
+
+  // A missing row AFTER the create returned 409 means either the ledger was
+  // unreachable for this caller (cold / env mismatch -> empty list) or the row
+  // exists in a DIFFERENT env. Name the actual situation rather than emitting a
+  // bare "must be resolvable" assertion.
+  if (!candidate) {
     throw new Error(
-      `[seed] customer ${candidate} (${email}) is not in this environment's ` +
-        `customer list (${rows.length} visible). The seed resolved a row from ` +
-        'another env, and an account opened against it can never pass ' +
-        'row-level security. Provision the customer in THIS env - the app does ' +
-        'it on first sign-in - or seed with an identity unique to it.',
+      `[seed] ledger customer '${displayName}' could not be found after the ` +
+        `create answered 409 (${visible.length} customers visible). If the ` +
+        `list is EMPTY the ledger was unreachable for this caller; if it has ` +
+        `rows, the customer exists in a DIFFERENT env. Neither is a real ` +
+        `customer-not-created - re-check the ledger host/env, then retry.`,
     );
   }
 
   const id = candidate;
-  expect(
-    id,
-    `ledger customer ${displayName} must be resolvable after a 409 (app may have created it: ` +
-      `${rows.length} customers visible)`,
-  ).toBeTruthy();
   logStep(`[seed] ledger customer ${displayName} resolved -> ${id}`);
   return id;
 }
@@ -198,12 +204,13 @@ export async function listProducts(
   ledgerBase: string,
   headers?: Record<string, string>,
 ): Promise<ProductSummary[]> {
-  const res = await request.get(`${ledgerBase}/v1/products`, {
-    headers: headers ?? {},
-    failOnStatusCode: false,
-  });
-  expect(res.status(), 'product catalogue must be readable').toBe(200);
-  const body = (await res.json()) as unknown;
+  // `getJsonRetrying`, not a bare GET: this is a cold-read on a fresh env and
+  // the first `/v1/products` can land during the ledger TLS-cert mint (502) or
+  // policy warm-up, which a plain GET turns into "product catalogue must be
+  // readable". Retrying absorbs the transient.
+  const res = await getJsonRetrying(request, `${ledgerBase}/v1/products`, headers ?? {});
+  expect(res.status, 'product catalogue must be readable').toBe(200);
+  const body = res.body as unknown;
   const rows = Array.isArray(body) ? body : (((body as { data?: unknown })?.data as unknown) ?? []);
   return (Array.isArray(rows) ? rows : []) as ProductSummary[];
 }
@@ -635,8 +642,16 @@ async function listCustomers(
   request: APIRequestContext,
   ledgerBase: string,
   headers: Record<string, string>,
+  envId?: string,
 ): Promise<Array<{ id: string; email?: string; sentin8_auth_user_id?: string }>> {
-  const res = await getJson(request, `${ledgerBase}/v1/customers`, headers);
+  // `getJsonRetrying`, not `getJson`: this read is the post-409 resolution step,
+  // so it routinely runs seconds after a fresh-org install when the ledger is
+  // still warming (TLS cert mint 502 / policy warm-up 403). A plain `getJson`
+  // returns `[]` for those transients, which surfaces as "0 customers visible"
+  // and reads like the customer was never created. Retrying absorbs the race.
+  // `?env_id=` pins the read to the SAME env the row was written to.
+  const q = envId ? `?env_id=${encodeURIComponent(envId)}` : '';
+  const res = await getJsonRetrying(request, `${ledgerBase}/v1/customers${q}`, headers);
   if (res.status >= 300) return [];
   const body = res.body as unknown;
   const unwrapped = (body as { data?: unknown })?.data ?? body;

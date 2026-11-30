@@ -71,6 +71,8 @@ test.describe('PAY-22..25 mandates and directories', () => {
       'Alice Customer',
       meta.aliceEmail,
       adminHeaders,
+      undefined,
+      meta.ibankEnvId,
     );
     await admin.close();
   });

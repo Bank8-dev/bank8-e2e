@@ -84,6 +84,8 @@ test.describe('PAY-12..19 card lifecycle', () => {
       'Alice Customer',
       meta.aliceEmail,
       adminHeaders,
+      undefined,
+      meta.ibankEnvId,
     );
     await admin.close();
   });
