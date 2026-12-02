@@ -205,14 +205,12 @@ function countOf(body: unknown): number {
 }
 test.describe('WASM-01..16 product extension by WASM module', () => {
   /**
-   * The env the lifecycle tests actually run in.
+   * The env the lifecycle tests actually run in: the tenant env. Every route
+   * accepts `?target_env_id`, so the lifecycle can run where a real tenant's
+   * modules live instead of on the platform plane.
    *
-   * This is the CLI's identity env (the platform env), NOT `meta.ibankEnvId`.
-   * That is forced by the defect WASM-07 records: a module uploaded into a
-   * tenant env can be listed there but not fetched, validated, activated or
-   * executed, because those routes ignore `?target_env_id`. Running the
-   * lifecycle on the env all routes agree on keeps this file green about the
-   * things that work while WASM-07 stays red about the one that does not.
+   * WASM-07 needs the CALLER's own env to prove a crossing, which is a
+   * different thing - see `callerEnv` below.
    */
   let envId = '';
   test.beforeAll(async ({ meta }) => {
@@ -704,10 +702,15 @@ test.describe('WASM-01..16 product extension by WASM module', () => {
     },
     async ({ meta }) => {
       const tenantEnv = meta.ibankEnvId;
-      // Skip when the identity env IS the tenant env: there is nothing to cross.
+      // Skip only when there is genuinely nothing to cross: the caller's OWN
+      // env is the tenant env. This compared `tenantEnv === envId`, and
+      // `beforeAll` sets `envId = meta.ibankEnvId` - so it was `X === X`,
+      // always true, and the test never ran. The caller here is the platform
+      // identity (positive lanes ride sentin8-cli with no --env), whose env is
+      // the platform plane.
       test.skip(
-        tenantEnv === envId,
-        `identity env and tenant env are the same (${envId}); nothing to compare`,
+        tenantEnv === SYSTEM_ENV_ID,
+        `the caller's own env is the tenant env (${SYSTEM_ENV_ID}); nothing to cross`,
       );
 
       const rec = await upload(
