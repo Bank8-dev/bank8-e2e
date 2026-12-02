@@ -203,7 +203,7 @@ function countOf(body: unknown): number {
   const wrapped = (body as { data?: unknown } | null)?.data;
   return Array.isArray(wrapped) ? wrapped.length : 0;
 }
-test.describe('WASM-01..15 product extension by WASM module', () => {
+test.describe('WASM-01..16 product extension by WASM module', () => {
   /**
    * The env the lifecycle tests actually run in.
    *
@@ -1124,6 +1124,79 @@ test.describe('WASM-01..15 product extension by WASM module', () => {
         `an in-env host-function call must reach the handler (got ${ownEnv.status}): ` +
           brief(ownEnv.raw),
       ).toContain(ownEnv.status);
+    },
+  );
+
+  // ── 8. Environment boundary ─────────────────────────────────────────
+  test(
+    'WASM-16 a well-formed env id cannot conjure a tenant out of the query string',
+    {
+      annotation: {
+        type: 'subtitle',
+        description:
+          'The env a request operates on is a security input, not a convenience filter: a ' +
+          'well-formed ?target_env_id that names no env must be a 404, not a 200 with an empty ' +
+          'list. Before the tenancy fix the platform identity could LIST and WRITE modules into ' +
+          'an env that exists in no table anywhere, because the RLS policy only echoed the env ' +
+          'it was handed.',
+      },
+    },
+    async () => {
+      // A syntactically valid UUID that names no environment anywhere.
+      const phantom = '00000000-0000-0000-0000-00000abc0001';
+
+      // Reads: a phantom env is a 404 that names the env, never an empty 200.
+      const phantomList = await call('func', 'GET', '/v1/modules', undefined, phantom);
+      expect(
+        phantomList.status,
+        `a phantom env read must be a 404, got ${phantomList.status}: ${brief(phantomList.raw)}`,
+      ).toBe(404);
+      expect(
+        phantomList.raw,
+        'the refusal must name the missing env so the trace stays diagnosable',
+      ).toMatch(/target environment .* not found/i);
+
+      // Writes: the same phantom env must not accept an upload either. The
+      // pre-fix behaviour was a 200 with a module row.
+      const phantomUpload = await call(
+        'func',
+        'POST',
+        '/v1/modules',
+        uploadBody(compileOnlyModule('pre_posting'), {
+          domain: 'e2e',
+          productId: runTag('wasm16-phantom'),
+          versionLabel: '1.0.0',
+        }),
+        phantom,
+      );
+      expect(
+        phantomUpload.status,
+        `an upload into a phantom env must be refused, got ${phantomUpload.status}: ` +
+          brief(phantomUpload.raw),
+      ).toBe(404);
+
+      // A malformed env id is still a 400 naming the field.
+      const malformed = await call('func', 'GET', '/v1/modules', undefined, 'not-a-uuid');
+      expect(malformed.status, 'a malformed env id is a 400').toBe(400);
+      expect(malformed.raw).toMatch(/invalid target_env_id/i);
+
+      // A REAL env the CLI identity is authorized for (platform admin) still
+      // answers 200 - the boundary must not have closed the legitimate lane.
+      const tenantList = await call('func', 'GET', '/v1/modules', undefined, scopeEnv);
+      expect(
+        tenantList.status,
+        `the authorized tenant-env read must still answer 200 (got ${tenantList.status}): ` +
+          brief(tenantList.raw),
+      ).toBe(200);
+      expect(Array.isArray(tenantList.body), 'the tenant read is a list').toBe(true);
+
+      // And the identity's OWN env still answers 200 (no target_env_id).
+      const ownList = await call('func', 'GET', '/v1/modules');
+      expect(
+        ownList.status,
+        `the own-env read must answer 200 (got ${ownList.status})`,
+      ).toBe(200);
+      expect(Array.isArray(ownList.body), 'the own-env read is a list').toBe(true);
     },
   );
 });
