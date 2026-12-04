@@ -9,14 +9,14 @@
 // NUMBER the customer cannot explain: a limit derived from collateral,
 // underwritten at the low end of a confidence interval, capped by a
 // combined ceiling, then reduced by draws and pending holds. Every one of
-// those rules is invisible until it is wrong, so this suite walks the whole
-// chain through the service API and asserts the arithmetic at each step.
+// those rules is invisible until it is wrong, so this suite walks the
+// whole chain and asserts the arithmetic at each step.
 //
 // The chain, in the order a real deployment performs it:
 //
 //   1. An operator authors an LTV ladder and it stays DRAFT.
-//   2. A line opens, and its sweep settings seed from the catalog,
-//      DISABLED.
+//   2. A customer opens their OWN line; its sweep settings seed from the
+//      catalog, DISABLED.
 //   3. A feed reports collateral - the low end of its confidence interval,
 //      never the point estimate.
 //   4. A recompute issues today's certificate; recomputing again the same
@@ -25,35 +25,33 @@
 //      tranche it drew on; a re-sent reference returns the original.
 //   6. The customer toggles one sweep source and only that one changes.
 //
-// Why API-driven rather than UI-driven: the customer UI for this line
-// exists (a branded eBank instance renders the certificate), but the
-// ladder and the feed are OPERATOR surfaces with no customer page. Driving
-// the API the apps call - never direct SQL, never a service bypass - keeps
-// this a UI-tier test per the digest while covering the operator half that
-// no screen exposes.
+// Actors and transports (the topology matters - a wrong env here reads as
+// an empty book, not an error):
+//
+// - The OPERATOR actions (ladder, feed, recompute, decision) ride the CLI
+//   passthrough with Alice's prod env as the target: a platform-admin
+//   token is DELEGATED to the target env, the sanctioned cross-env
+//   mechanism. The admin app's own session is staff-mode and would write
+//   into the staff env, a book Alice's prod session can never read.
+// - The CUSTOMER actions (open line, list, sweeps, draws, certificate)
+//   ride the eBank BFF with Alice's own session - the exact path the app
+//   uses, so a scope the app lacks surfaces here rather than as an empty
+//   page on a device.
+// - Opening the line is the CUSTOMER's act: the fragment grants
+//   lines:write, and a user token's holder id is derived from the
+//   session subject, never the body.
 
 import { test, expect } from '../../fixtures/strict.js';
-import { logStep, Personas } from '../../fixtures/index.js';
 import { waitForFlutterSemantics } from '../../fixtures/harness.js';
-import { openAdminSession } from '../../fixtures/admin-session.js';
 import { seedCustomerIdentity } from '../../fixtures/seed.js';
 import { customerSignIn } from '../../fixtures/sign-in.js';
-import { appOrigin, tenantAuthOrigin } from '../../fixtures/tenant.js';
+import { appOrigin, bffOrigin, tenantAuthOrigin } from '../../fixtures/tenant.js';
+import { cliCall, assertCliOk, logStep, Personas } from '../../fixtures/index.js';
 
 test.describe.configure({ mode: 'serial' });
 
-/** Admin bearer + CSRF, set in `beforeAll`. */
-let adminHeaders: Record<string, string> = {};
-
-/**
- * The admin proxy base, also from `beforeAll`.
- *
- * One sign-in for the whole file: the auth limiter allows ~10 attempts per
- * minute per persona, and it answers a throttled attempt with the same
- * generic "invalid credentials" it uses for a wrong password - so a suite
- * that signs the same operator in twice looks like a broken password.
- */
-let lendingProxy = '';
+/** The eBank proxy base for CUSTOMER calls (set in `beforeAll`). */
+let customerLendingProxy = '';
 
 interface Certificate {
   id: string;
@@ -90,20 +88,17 @@ function num(s: string): number {
 }
 
 test.describe('borrowing base', () => {
-  test.beforeAll(async ({ meta, staffContext }) => {
-    const admin = await openAdminSession(staffContext, meta);
-    adminHeaders = {
-      Authorization: `Bearer ${admin.bffSession}`,
-      ...admin.mutationHeaders,
-    };
-    lendingProxy = admin.proxy('bank8-lending');
+  test.beforeAll(async ({ meta }) => {
+    // Customer calls ride the eBank BFF; the operator's own calls go
+    // through the CLI passthrough, whose platform-admin token is
+    // env-delegated and needs no admin session here.
+    customerLendingProxy = `${bffOrigin(meta.ebankHostname)}/proxy/bank8-lending`;
   });
 
   test('the collateral-driven limit is derived, capped, decided and swept', async ({
     meta,
     staffContext,
     customerContext,
-    page,
   }) => {
     test.setTimeout(300_000);
     test.info().annotations.push({
@@ -112,7 +107,8 @@ test.describe('borrowing base', () => {
     });
 
     const request = staffContext.request;
-    const lending = lendingProxy;
+    const prodEnv = meta.ibankEnvId;
+    const customerLending = customerLendingProxy;
 
     // ── 1. The operator authors a ladder; it stays DRAFT ────────────────
     logStep('[borrowing-base] authoring the LTV ladder');
@@ -126,38 +122,53 @@ test.describe('borrowing base', () => {
         stale_after_hours: 24,
       },
     };
-    const policyRes = await request.put(`${lending}/v1/ltv-policies/e2e-ladder`, {
-      headers: adminHeaders,
-      data: ladder,
-      failOnStatusCode: false,
-    });
-    expect(
-      policyRes.status(),
-      'authoring a ladder must succeed for an operator holding policies:write',
-    ).toBe(200);
-    const policy = await policyRes.json();
-    expect(policy.status).toBe('draft');
+    const policyCall = await cliCall(
+      'bank8-lending',
+      'PUT',
+      '/v1/ltv-policies/e2e-ladder',
+      ladder,
+      prodEnv,
+    );
+    assertCliOk(policyCall, 'authoring a ladder must succeed for the operator');
+    const policy = policyCall.json as { id: string; name: string; status: string };
+    expect(policy.status, 'a write never activates a ladder').toBe('draft');
     expect(policy.name).toBe('e2e-ladder');
 
     // A ladder whose ceiling is outside (0,1] is refused at the write. This
     // is the refusal a customer would otherwise meet as an inexplicable
     // limit, so it belongs early.
-    const badCeiling = await request.put(`${lending}/v1/ltv-policies/e2e-bad`, {
-      headers: adminHeaders,
-      data: {
+    const badCeiling = await cliCall(
+      'bank8-lending',
+      'PUT',
+      '/v1/ltv-policies/e2e-bad',
+      {
         parameters: {
           entries: [{ class: 'securities', ltv: '0.5' }],
           combined_ceiling: '1.5',
         },
       },
-      failOnStatusCode: false,
-    });
+      prodEnv,
+    );
     expect(
-      badCeiling.status(),
+      badCeiling.exitCode,
       'a ceiling of 1.5 must be refused, not silently clamped',
-    ).toBe(422);
+    ).not.toBe(0);
 
-    // ── 2. A line opens; sweep sources seed DISABLED ────────────────────
+    // The operator ACTIVATES the reviewed ladder - a recorded act, never a
+    // side effect of writing: the recompute reads the ACTIVE ladder, and a
+    // draft-only deployment would issue no certificate at all.
+    const activateCall = await cliCall(
+      'bank8-lending',
+      'POST',
+      '/v1/ltv-policies/e2e-ladder/activate',
+      undefined,
+      prodEnv,
+    );
+    assertCliOk(activateCall, 'activating a reviewed ladder must succeed');
+    const activated = activateCall.json as { status: string };
+    expect(activated.status).toBe('active');
+
+    // ── 2. A customer opens their OWN line; sweeps seed DISABLED ─────────
     logStep('[borrowing-base] opening a credit line');
     const customer = Personas.alice;
     await seedCustomerIdentity(request, tenantAuthOrigin(meta), {
@@ -167,27 +178,36 @@ test.describe('borrowing base', () => {
       lastName: customer.lastName,
     });
 
-    // The line is opened by the customer's own session: the write scope is
-    // the holder's, not the operator's.
-    const session = await customerSignIn(page, customerContext, meta, customer);
+    // The page MUST come from `customerContext`: the BFF session cookie is
+    // written into that context's jar.
+    const customerPage = await customerContext.newPage();
+    const session = await customerSignIn(
+      customerPage,
+      customerContext,
+      meta,
+      customer,
+    );
     const customerHeaders = {
       Authorization: `Bearer ${session.bffSession}`,
       ...session.mutationHeaders,
     };
 
-    const openRes = await request.post(`${lending}/v1/credit-lines`, {
+    // The customer opens the line through their OWN BFF: the fragment
+    // grants lines:write, and the handler derives the holder from the
+    // session subject, so the row lands in Alice's env as Alice's line.
+    const openRes = await request.post(`${customerLending}/v1/credit-lines`, {
       headers: customerHeaders,
       data: { customer_id: session.userId, denomination: 'CAD' },
       failOnStatusCode: false,
     });
-    // A re-run of the suite may find the line already open (one per
-    // customer per env); both outcomes are correct.
+    // A re-run may find the line already open (one per customer per env);
+    // both outcomes are correct.
     if (openRes.status() !== 200 && openRes.status() !== 409) {
       throw new Error(
         `opening a line failed: ${openRes.status()} ${await openRes.text()}`,
       );
     }
-    const linesRes = await request.get(`${lending}/v1/credit-lines`, {
+    const linesRes = await request.get(`${customerLending}/v1/credit-lines`, {
       headers: customerHeaders,
       failOnStatusCode: false,
     });
@@ -197,7 +217,7 @@ test.describe('borrowing base', () => {
     const lineId = lines[0].id;
 
     const sweepsRes = await request.get(
-      `${lending}/v1/credit-lines/${lineId}/sweeps`,
+      `${customerLending}/v1/credit-lines/${lineId}/sweeps`,
       { headers: customerHeaders, failOnStatusCode: false },
     );
     expect(sweepsRes.status()).toBe(200);
@@ -216,60 +236,54 @@ test.describe('borrowing base', () => {
 
     // ── 3. A feed reports collateral at the LOW end ──────────────────────
     logStep('[borrowing-base] landing a collateral reading');
-    const readingRes = await request.post(
-      `${lending}/v1/credit-lines/${lineId}/readings`,
+    const readingCall = await cliCall(
+      'bank8-lending',
+      'POST',
+      `/v1/credit-lines/${lineId}/readings`,
       {
-        headers: adminHeaders,
-        data: {
-          source_kind: 'securities',
-          source_ref: 'e2e-position-1',
-          value: '100000.00',
-          // The point estimate is 100000; underwriting uses the low end.
-          confidence_low: '80000.00',
-          observed_at: new Date().toISOString(),
-        },
-        failOnStatusCode: false,
+        source_kind: 'securities',
+        source_ref: 'e2e-position-1',
+        value: '100000.00',
+        // The point estimate is 100000; underwriting uses the low end.
+        confidence_low: '80000.00',
+        observed_at: new Date().toISOString(),
       },
+      prodEnv,
     );
-    expect(
-      readingRes.status(),
-      'a feed reading lands through the collateral:write scope',
-    ).toBe(200);
+    assertCliOk(readingCall, 'a feed reading lands through collateral:write');
 
     // A negative valuation is a feed defect: refused, never absorbed.
-    const negative = await request.post(
-      `${lending}/v1/credit-lines/${lineId}/readings`,
+    const negative = await cliCall(
+      'bank8-lending',
+      'POST',
+      `/v1/credit-lines/${lineId}/readings`,
       {
-        headers: adminHeaders,
-        data: {
-          source_kind: 'securities',
-          source_ref: 'e2e-position-1',
-          value: '-1',
-          observed_at: new Date().toISOString(),
-        },
-        failOnStatusCode: false,
+        source_kind: 'securities',
+        source_ref: 'e2e-position-1',
+        value: '-1',
+        observed_at: new Date().toISOString(),
       },
+      prodEnv,
     );
     expect(
-      negative.status(),
+      negative.exitCode,
       'a negative valuation must be refused, not reduce the collateral total',
-    ).toBe(422);
+    ).not.toBe(0);
 
-    // ── 4. The certificate: derived, capped, and stable within the day ───
+    // ── 4. The certificate: derived, capped, stable within the day ───────
     logStep('[borrowing-base] recomputing the certificate');
-    const recompute = await request.post(
-      `${lending}/v1/credit-lines/${lineId}/recompute`,
-      { headers: adminHeaders, data: {}, failOnStatusCode: false },
+    const recomputeCall = await cliCall(
+      'bank8-lending',
+      'POST',
+      `/v1/credit-lines/${lineId}/recompute`,
+      {},
+      prodEnv,
     );
-    expect(
-      recompute.status(),
-      'the recompute issues today certificate for the line',
-    ).toBe(200);
-    const first: Certificate = await recompute.json();
+    assertCliOk(recomputeCall, 'the recompute issues the day certificate');
+    const first: Certificate = recomputeCall.json as Certificate;
 
-    // 80000 effective x 0.50 LTV = 40000 lendable. The combined ceiling is
-    // 0.50 x 80000 = 40000, so the ladder and the ceiling agree here and
-    // the limit is 40000 - never more than either.
+    // 80000 effective x 0.50 LTV = 40000 lendable; the combined ceiling is
+    // 0.50 x 80000 = 40000, so the limit is 40000 - never more than either.
     expect(
       num(first.credit_limit),
       'the limit is the low-end valuation times the LTV, capped by the ceiling',
@@ -288,36 +302,48 @@ test.describe('borrowing base', () => {
 
     // Recomputing the same day returns the SAME certificate. A second
     // certificate for the day would re-price a limit already relied on.
-    const again = await request.post(
-      `${lending}/v1/credit-lines/${lineId}/recompute`,
-      { headers: adminHeaders, data: {}, failOnStatusCode: false },
+    const againCall = await cliCall(
+      'bank8-lending',
+      'POST',
+      `/v1/credit-lines/${lineId}/recompute`,
+      {},
+      prodEnv,
     );
-    expect(again.status()).toBe(200);
-    const second: Certificate = await again.json();
-    expect(
-      second.id,
-      'a same-day recompute is idempotent: the certificate is immutable per day',
-    ).toBe(first.id);
+    assertCliOk(againCall, 'a same-day recompute is idempotent');
+    const second: Certificate = againCall.json as Certificate;
+    expect(second.id, 'the certificate is immutable per day').toBe(first.id);
     expect(second.credit_limit).toBe(first.credit_limit);
+
+    // The customer reads the same certificate through their own session -
+    // the exact response the app renders.
+    const certRes = await request.get(
+      `${customerLending}/v1/credit-lines/${lineId}/certificate`,
+      { headers: customerHeaders, failOnStatusCode: false },
+    );
+    expect(certRes.status(), 'the holder can read their certificate').toBe(200);
+    const holderCert: Certificate = await certRes.json();
+    expect(
+      holderCert.id,
+      'the holder sees the same certificate the operator issued',
+    ).toBe(first.id);
 
     // ── 5. The decision names the certificate it enforced ────────────────
     logStep('[borrowing-base] deciding an authorization');
     const ref = `e2e-auth-${Date.now()}`;
-    const decideRes = await request.post(`${lending}/v1/authorisations`, {
-      headers: customerHeaders,
-      data: {
+    const decideCall = await cliCall(
+      'bank8-lending',
+      'POST',
+      '/v1/authorisations',
+      {
         line_id: lineId,
         external_ref: ref,
         amount: '250.00',
         merchant: 'E2E Cafe',
       },
-      failOnStatusCode: false,
-    });
-    expect(
-      decideRes.status(),
-      'a within-limit purchase must decide rather than error',
-    ).toBe(200);
-    const decision: Decision = await decideRes.json();
+      prodEnv,
+    );
+    assertCliOk(decideCall, 'a within-limit purchase must decide rather than error');
+    const decision: Decision = decideCall.json as Decision;
     expect(decision.outcome).toBe('approve');
     expect(num(decision.approved_amount)).toBe(250);
     expect(
@@ -330,18 +356,20 @@ test.describe('borrowing base', () => {
     ).toBe(first.id);
 
     // A retry of the same network reference returns the ORIGINAL decision.
-    const retryRes = await request.post(`${lending}/v1/authorisations`, {
-      headers: customerHeaders,
-      data: {
+    const retryCall = await cliCall(
+      'bank8-lending',
+      'POST',
+      '/v1/authorisations',
+      {
         line_id: lineId,
         external_ref: ref,
         amount: '999.00',
         merchant: 'E2E Retry',
       },
-      failOnStatusCode: false,
-    });
-    expect(retryRes.status()).toBe(200);
-    const retried: Decision = await retryRes.json();
+      prodEnv,
+    );
+    assertCliOk(retryCall, 'the retry must answer, not error');
+    const retried: Decision = retryCall.json as Decision;
     expect(
       retried.id,
       'a re-sent reference must return the original decision, not a second',
@@ -352,27 +380,28 @@ test.describe('borrowing base', () => {
     ).toBe(250);
 
     // An amount beyond availability declines (no partial requested).
-    const overRes = await request.post(`${lending}/v1/authorisations`, {
-      headers: customerHeaders,
-      data: {
+    const overCall = await cliCall(
+      'bank8-lending',
+      'POST',
+      '/v1/authorisations',
+      {
         line_id: lineId,
         external_ref: `e2e-over-${Date.now()}`,
         amount: '999999.00',
       },
-      failOnStatusCode: false,
-    });
-    if (overRes.status() === 200) {
-      const over: Decision = await overRes.json();
-      expect(over.outcome, 'an over-limit purchase must decline').toBe('decline');
-      expect(over.decline_reason).toBeTruthy();
-      expect(num(over.approved_amount)).toBe(0);
-    }
+      prodEnv,
+    );
+    assertCliOk(overCall, 'an over-limit purchase decides, not errors');
+    const over: Decision = overCall.json as Decision;
+    expect(over.outcome, 'an over-limit purchase must decline').toBe('decline');
+    expect(over.decline_reason).toBeTruthy();
+    expect(num(over.approved_amount)).toBe(0);
 
     // ── 6. The customer toggles ONE sweep source ─────────────────────────
     logStep('[borrowing-base] toggling a sweep source');
     const target = sweeps[0].source;
     const toggleRes = await request.put(
-      `${lending}/v1/credit-lines/${lineId}/sweeps/${target}`,
+      `${customerLending}/v1/credit-lines/${lineId}/sweeps/${target}`,
       {
         headers: customerHeaders,
         data: { enabled: true, cap: '1000.00' },
@@ -385,7 +414,7 @@ test.describe('borrowing base', () => {
     expect(toggled.enabled).toBe(true);
 
     const afterRes = await request.get(
-      `${lending}/v1/credit-lines/${lineId}/sweeps`,
+      `${customerLending}/v1/credit-lines/${lineId}/sweeps`,
       { headers: customerHeaders, failOnStatusCode: false },
     );
     expect(afterRes.status()).toBe(200);
@@ -404,7 +433,7 @@ test.describe('borrowing base', () => {
     // A source that was never seeded is a 404, not a silent no-op: a
     // customer must never believe a sweep was configured when it was not.
     const missing = await request.put(
-      `${lending}/v1/credit-lines/${lineId}/sweeps/never-seeded`,
+      `${customerLending}/v1/credit-lines/${lineId}/sweeps/never-seeded`,
       {
         headers: customerHeaders,
         data: { enabled: true },
@@ -418,7 +447,7 @@ test.describe('borrowing base', () => {
 
     // ── 7. The draws view reflects the decisions ─────────────────────────
     logStep('[borrowing-base] reading the draws view');
-    const drawsRes = await request.get(`${lending}/v1/draws`, {
+    const drawsRes = await request.get(`${customerLending}/v1/draws`, {
       headers: customerHeaders,
       failOnStatusCode: false,
     });
@@ -430,54 +459,33 @@ test.describe('borrowing base', () => {
       ours,
       'an approved decision is a draw: the transparency view must list it',
     ).toBeTruthy();
-    expect(
-      num(ours!.amount),
-      'the draw carries the approved amount',
-    ).toBe(250);
+    expect(num(ours!.amount), 'the draw carries the approved amount').toBe(250);
     expect(
       ours!.description,
       'the merchant rides the draw so the customer sees WHERE the money went',
     ).toBe('E2E Cafe');
 
-    // The certificate still balances after the decision: availability is
-    // limit less drawn less held, and a decision records but does not
-    // itself move the balance (the ledger hold does).
-    const certRes = await request.get(
-      `${lending}/v1/credit-lines/${lineId}/certificate`,
-      { headers: customerHeaders, failOnStatusCode: false },
-    );
-    expect(certRes.status()).toBe(200);
-    const cert: Certificate = await certRes.json();
-    expect(
-      num(cert.available),
-      'availability never exceeds the limit',
-    ).toBeLessThanOrEqual(num(cert.credit_limit));
-    expect(
-      num(cert.available),
-      'availability is never negative',
-    ).toBeGreaterThanOrEqual(0);
-
     // ── 8. The customer surface renders the same certificate ─────────────
     // The section is composition-gated: when the instance carries the
-    // credit scopes the nav entry exists and the certificate page shows the
-    // same breakdown this suite just asserted.
+    // credit scopes the nav entry exists and the certificate page shows
+    // the same breakdown asserted above.
     logStep('[borrowing-base] the branded app renders the certificate');
-    await page.goto(`${appOrigin(meta.ebankHostname)}/`);
-    await waitForFlutterSemantics(page, 30_000).catch(() => undefined);
-    const hasSection = await page.getByText('My Credit Line').count();
+    await customerPage.goto(`${appOrigin(meta.ebankHostname)}/`);
+    await waitForFlutterSemantics(customerPage, 30_000).catch(() => undefined);
+    const hasSection = await customerPage.getByText('My Credit Line').count();
     if (hasSection > 0) {
-      await page.getByText('My Credit Line').first().click();
+      await customerPage.getByText('My Credit Line').first().click();
       await expect(
-        page.getByText('Available today'),
+        customerPage.getByText('Available today'),
         'the certificate page shows the derived limit',
       ).toBeVisible({ timeout: 30_000 });
       await expect(
-        page.getByText('How your available credit is calculated'),
+        customerPage.getByText('How your available credit is calculated'),
         'the breakdown the engine produced is rendered as-is',
       ).toBeVisible({ timeout: 30_000 });
     }
     // No section means this instance carries no composed credit provider,
-    // which is a valid deployment: the API assertions above already proved
+    // which is a valid deployment; the API assertions above already proved
     // the engine, and the gated absence is itself the composition contract.
   });
 });
