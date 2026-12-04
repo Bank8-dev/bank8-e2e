@@ -847,6 +847,7 @@ suite cannot drift apart.
 | `tests/backoffice/payments-instructions.spec.ts` | PAY-01..07 | **7 passing** |
 | `tests/backoffice/payments-mandates.spec.ts` | PAY-22, 23, 24, 29 | **4 passing** |
 | `tests/backoffice/lending.spec.ts` | LND-02, 03, 05, 07, 08, 11 | **4 passing** |
+| `tests/backoffice/borrowing-base.spec.ts` | the collateral-backed credit line: ladder (draft + refusal of an out-of-range ceiling), line open with sweeps seeded disabled, a low-end collateral reading (a negative one refused), the derived-and-capped certificate (same-day recompute idempotent), the decision naming its certificate (retry returns the original, over-limit declines), one-source sweep toggle (the others untouched, an unseeded source 404s), the draws view carrying the merchant, and the branded certificate page when the instance is composed | **1 passing** |
 | `tests/backoffice/branch.spec.ts` | BRN-01/02, 04, 05/06, 09, 12, 16/17 | **6 passing** |
 | `tests/backoffice/accounting.spec.ts` | ACC-01, ACC-09 | **2 passing** |
 | `tests/backoffice/accounting.spec.ts` | ACC-03/04, ACC-06 | skipped: no journal projector exists |
