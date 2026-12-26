@@ -17,6 +17,7 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { writeFile, readFile, mkdir } from 'node:fs/promises';
 import { join, dirname } from 'node:path';
+import { homedir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { CLI_BIN, Auth8URL, TREE_ROOT } from './testdata.js';
 import { platformDomain } from './env.js';
@@ -59,17 +60,18 @@ export const CLI_HOME = join(process.cwd(), '.tmp', 'cli-home');
  */
 function planeEnv(): Record<string, string> {
   const env: Record<string, string> = {};
-  // Tree-relative plane paths (the live fleet's dev layout, `.run` under
-  // the aggregation root). SENTIN8_ACME_DATA_DIR is deliberately NOT
+  // The live fleet's dev layout: state home under ~/.sentin8, logs under
+  // the tree root, the runtime dir under ${XDG_RUNTIME_DIR}/sentin8. SENTIN8_ACME_DATA_DIR is deliberately NOT
   // derived: it is machine-level state (root .env pins it to the user's
   // `~/.sentin8/acme`), and the CLI already derives a working default
   // when it is absent - the trust anchor itself rides SENTIN8_TLS_CA_PEM.
   const derived: Record<string, string> = {
-    SENTIN8_RUN_DIR: `${TREE_ROOT}/.run`,
-    SENTIN8_LOG_DIR: `${TREE_ROOT}/.run/logs`,
-    SENTIN8_SECRETS_DIR: `${TREE_ROOT}/.run/secrets`,
-    SENTIN8_M2M_CREDENTIALS_DIR: `${TREE_ROOT}/.run/secrets/m2m-credentials`,
-    SENTIN8_TLS_CA_PEM: `${TREE_ROOT}/.run/secrets/acme-ca/root-ca.crt`,
+    SENTIN8_STATE_DIR: process.env.SENTIN8_STATE_DIR ?? join(homedir(), '.sentin8'),
+    SENTIN8_RUN_DIR: process.env.SENTIN8_RUN_DIR ?? join(process.env.XDG_RUNTIME_DIR ?? join(TREE_ROOT, 'tmp'), 'sentin8'),
+    SENTIN8_LOG_DIR: `${TREE_ROOT}/logs`,
+    SENTIN8_SECRETS_DIR: join(process.env.SENTIN8_STATE_DIR ?? join(homedir(), '.sentin8'), 'secrets'),
+    SENTIN8_M2M_CREDENTIALS_DIR: join(process.env.SENTIN8_STATE_DIR ?? join(homedir(), '.sentin8'), 'secrets', 'm2m-credentials'),
+    SENTIN8_TLS_CA_PEM: join(process.env.SENTIN8_STATE_DIR ?? join(homedir(), '.sentin8'), 'secrets', 'acme-ca', 'root-ca.crt'),
     // The CLI's dotenvy walk-up stops at this group's DSN-only `bank8/.env`,
     // never reaching the tree-root `.env` - without this the CLI falls back
     // to its built-in domain and every API call 404s/dns-fails (fixtures/env.ts

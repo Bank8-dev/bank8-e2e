@@ -21,6 +21,7 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { homedir } from 'node:os';
 
 import { expect, type BrowserContext, type Page } from '@playwright/test';
 
@@ -127,9 +128,10 @@ export function clearAuthRateLimits(email: string): void {
   // Resolve the infra material from the tree root, not the e2e cwd: the
   // secrets live beside the fleet, not beside the tests.
   const treeRoot = process.env.SENTIN8_TREE_ROOT ?? resolve(process.cwd(), '..', '..');
-  const ca = join(treeRoot, '.run/secrets/acme-ca/root-ca.crt');
-  const cert = join(treeRoot, '.run/secrets/infra-tls/valkey-admin.crt');
-  const key = join(treeRoot, '.run/secrets/infra-tls/valkey-admin.key');
+  const stateHome = process.env.SENTIN8_STATE_DIR ?? join(homedir(), '.sentin8');
+  const ca = join(stateHome, 'secrets', 'acme-ca', 'root-ca.crt');
+  const cert = join(stateHome, 'secrets', 'infra-tls', 'valkey-admin.crt');
+  const key = join(stateHome, 'secrets', 'infra-tls', 'valkey-admin.key');
 
   const tlsArgs = existsSync(cert)
     ? ['--tls', '--cacert', ca, '--cert', cert, '--key', key]
