@@ -5,10 +5,10 @@
 
 // ciba/decoupled.spec.ts - the DECOUPLED-DEVICE flows and their failures.
 //
-// CIB-03 approve from the customer inbox
-// CIB-04 denial never mints a token
-// CIB-05 expiry is terminal
-// CIB-08 ending the customer session revokes access
+// approve from the customer inbox
+// denial never mints a token
+// expiry is terminal
+// ending the customer session revokes access
 //
 // Honest scope note. This fleet has no FCM credentials and the app has no push
 // plumbing, so the live delivery channel is the inbox (pull + SSE), not a push
@@ -118,7 +118,7 @@ async function seedAlice(
 // `GET /v1/messages?mine=true` returns it. The four scenarios below run live.
 test.describe('decoupled-device delegation', () => {
   test(
-    'CIB-03 the request reaches the customer inbox and approving grants access',
+    'the request reaches the customer inbox and approving grants access',
     {
       annotation: {
         type: 'subtitle',
@@ -164,7 +164,7 @@ test.describe('decoupled-device delegation', () => {
       { failOnStatusCode: false },
     );
     logStep(
-      `[CIB-03] inbox API answered ${inboxRes.status()}: ` +
+      `inbox API answered ${inboxRes.status()}: ` +
         (await inboxRes.text().catch(() => '')).slice(0, 200),
     );
 
@@ -193,7 +193,7 @@ test.describe('decoupled-device delegation', () => {
     }
     expect(cibaRow, 'the CIBA request must arrive in the customer inbox').toBeDefined();
     const verificationUri = String(cibaRow?.metadata?.['verification_uri'] ?? '');
-    logStep(`[CIB-03] CIBA request arrived (verification link present: ${verificationUri.startsWith('https://')})`);
+    logStep(`CIBA request arrived (verification link present: ${verificationUri.startsWith('https://')})`);
 
     // The app renders the request inline (binding message + approve panel).
     // The CanvasKit semantics tree can lag the first re-render, so nudge and
@@ -202,9 +202,9 @@ test.describe('decoupled-device delegation', () => {
     await page.mouse.move(640, 400);
     try {
       await waitForFlutterText(page, 'Approve access request', 10_000);
-      logStep('[CIB-03] approval panel rendered in the app');
+      logStep('approval panel rendered in the app');
     } catch {
-      logStep('[CIB-03] panel text not captured in semantics; completing on the hosted page');
+      logStep('panel text not captured in semantics; completing on the hosted page');
     }
 
     // Approve by opening the hosted page at the SAME verification link the
@@ -247,7 +247,7 @@ test.describe('decoupled-device delegation', () => {
   });
 
   test(
-    'CIB-04 a denial never mints a token and is terminal',
+    'a denial never mints a token and is terminal',
     {
       annotation: {
         type: 'subtitle',
@@ -308,7 +308,7 @@ test.describe('decoupled-device delegation', () => {
   });
 
   test(
-    'CIB-05 an expired request cannot be approved late',
+    'an expired request cannot be approved late',
     {
       annotation: {
         type: 'subtitle',
@@ -349,7 +349,7 @@ test.describe('decoupled-device delegation', () => {
     // Do nothing until the request lapses. The server owns the expiry; the
     // test just waits out the requested (capped) lifetime plus slack.
     const waitMs = Math.max(delegation.expiresIn, requestedExpiry) * 1_000 + 8_000;
-    logStep(`[CIB-05] waiting ${waitMs}ms for the request to expire`);
+    logStep(`waiting ${waitMs}ms for the request to expire`);
     await new Promise((r) => setTimeout(r, waitMs));
 
     const polled = await pollDelegation(teller.request, bff, delegation.delegationId);
@@ -376,7 +376,7 @@ test.describe('decoupled-device delegation', () => {
   });
 
   test(
-    'CIB-08 ending the customer session cuts delegated access',
+    'ending the customer session cuts delegated access',
     {
       annotation: {
         type: 'subtitle',
@@ -433,7 +433,7 @@ test.describe('decoupled-device delegation', () => {
       failOnStatusCode: false,
       maxRedirects: 0,
     });
-    logStep(`[CIB-08] RP-initiated logout answered ${logout.status()}`);
+    logStep(`RP-initiated logout answered ${logout.status()}`);
 
     // The customer's OWN session must be gone: a subsequent session read at
     // Auth cannot describe an active session for that token.

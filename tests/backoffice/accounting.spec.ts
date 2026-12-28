@@ -105,9 +105,9 @@ async function findAccountByNickname(
 
 test.describe.configure({ mode: 'serial' });
 
-test.describe('ACC-01..09 accounting', () => {
+test.describe('accounting', () => {
   test(
-    'ACC-01 the chart of accounts is a tree and protects history',
+    'the chart of accounts is a tree and protects history',
     {
       annotation: {
         type: 'subtitle',
@@ -207,7 +207,7 @@ test.describe('ACC-01..09 accounting', () => {
     await openSduiPage(admin.page, '/accounting/coa');
     await waitForFlutterText(admin.page, 'Chart of Accounts', 20_000);
     await waitForFlutterText(admin.page, rootCode, 20_000);
-    logStep(`[ACC-01] chart of accounts renders ${rootCode} on the SDUI page`);
+    logStep(`chart of accounts renders ${rootCode} on the SDUI page`);
 
     await admin.close();
   });
@@ -218,7 +218,7 @@ test.describe('ACC-01..09 accounting', () => {
   // spec seeds its own chart + mapping rules because no env-init seed exists,
   // which is what an accounting operator would do on a fresh environment.
   test(
-    'ACC-03/04 a posting projects to exactly one balanced journal entry',
+    'a posting projects to exactly one balanced journal entry',
     {
       annotation: {
         type: 'subtitle',
@@ -335,7 +335,7 @@ test.describe('ACC-01..09 accounting', () => {
     if (rules.length > 0) {
       // The list is ordered priority DESC, so the first row is what the
       // projection would resolve anyway.
-      logStep(`[ACC-03] TRANSFER_OUT rule already exists (priority ${rules[0]!.priority}) - reusing`);
+      logStep(`TRANSFER_OUT rule already exists (priority ${rules[0]!.priority}) - reusing`);
     } else {
       const top = (listedRules.body as Array<{ priority: number }>).reduce(
         (m, r) => Math.max(m, r.priority ?? 0),
@@ -405,7 +405,7 @@ test.describe('ACC-01..09 accounting', () => {
         `journal entry ${String(entry.id)} must balance (debits ${debits} vs credits ${credits})`,
       ).toBeLessThan(0.005);
     }
-    logStep(`[ACC-03] ${entries.length} journal entries, all balanced and unique`);
+    logStep(`${entries.length} journal entries, all balanced and unique`);
 
     // ── The projection as the OPERATOR sees it ──────────────────────────
     // The Journal SDUI page lists the same projected entries from
@@ -419,7 +419,7 @@ test.describe('ACC-01..09 accounting', () => {
     await openSduiPage(admin.page, '/accounting/journal');
     await waitForFlutterText(admin.page, 'Journal', 20_000);
     await waitForFlutterText(admin.page, firstPosting, 25_000);
-    logStep('[ACC-03] the Journal page renders the projected entry');
+    logStep('the Journal page renders the projected entry');
 
     await admin.close();
   });
@@ -427,7 +427,7 @@ test.describe('ACC-01..09 accounting', () => {
   // The trial balance reads the totals the projection maintains, so it runs
   // once ACC-03/04 has posted balanced lines through the worker.
   test(
-    'ACC-06 the trial balance proves debits equal credits',
+    'the trial balance proves debits equal credits',
     {
       annotation: {
         type: 'subtitle',
@@ -473,13 +473,13 @@ test.describe('ACC-01..09 accounting', () => {
     await openSduiPage(admin.page, '/accounting/trial-balance');
     await waitForFlutterText(admin.page, 'Trial Balance', 20_000);
     await waitForFlutterText(admin.page, period, 20_000);
-    logStep(`[ACC-06] the Trial Balance page renders period ${period}`);
+    logStep(`the Trial Balance page renders period ${period}`);
 
     await admin.close();
   });
 
   test(
-    'ACC-09 the period-close endpoint is absent (documented gap)',
+    'the period-close endpoint is absent (documented gap)',
     {
       annotation: {
         type: 'subtitle',

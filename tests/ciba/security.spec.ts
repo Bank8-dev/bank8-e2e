@@ -5,10 +5,10 @@
 
 // ciba/security.spec.ts - the adversarial half of delegation.
 //
-// CIB-06 a different customer cannot approve someone else's request
-// CIB-07 the delegated scope is narrowed, not the teller's full set
-// CIB-11 the poll contract (pending, slow_down, token only after a poll)
-// CIB-12 two delegations in flight do not leak into each other
+// a different customer cannot approve someone else's request
+// the delegated scope is narrowed, not the teller's full set
+// the poll contract (pending, slow_down, token only after a poll)
+// two delegations in flight do not leak into each other
 //
 // These are the tests that would have caught the approver-binding bug found in
 // the fleet: both approval endpoints used to write `user_id = session.user_id`
@@ -92,7 +92,7 @@ async function seedCustomer(
   });
 
   // A ledger customer is only needed when the scenario reads ACCOUNTS. The
-  // approver-binding rule (CIB-06) is decided against the two AUTH sessions
+  // approver-binding rule is decided against the two AUTH sessions
   // before any ledger row is touched, so Carol needs an identity and a session -
   // nothing more. Creating one anyway made this scenario depend on the app's own
   // `ensureLedgerCustomer` handshake, which is unrelated to what it tests.
@@ -106,7 +106,7 @@ async function seedCustomer(
       staffHeaders,
       session.userId,
     );
-    logStep(`[CIB-06] ${displayName} ledger id = ${customerId}`);
+    logStep(`${displayName} ledger id = ${customerId}`);
   }
   if (session.userId) {
     await linkAuthIdentity(staff.request, ledgerBase, customerId, session.userId, staffHeaders);
@@ -123,7 +123,7 @@ async function seedCustomer(
 
 test.describe('delegation security', () => {
   test(
-    'CIB-06 a different customer cannot approve a request addressed elsewhere',
+    'a different customer cannot approve a request addressed elsewhere',
     {
       annotation: {
         type: 'subtitle',
@@ -193,7 +193,7 @@ test.describe('delegation security', () => {
       'a customer must not approve a request addressed to a different user',
     ).toBe(403);
     expect((await attempt.text()).toLowerCase()).toContain('different user');
-    logStep('[CIB-06] wrong-approver attempt refused with 403');
+    logStep('wrong-approver attempt refused with 403');
 
     // The refusal must not consume the request: Alice can still approve it.
     await approveAssisted(
@@ -211,7 +211,7 @@ test.describe('delegation security', () => {
   });
 
   test(
-    'CIB-07 the delegated token is narrowed to the requested scope',
+    'the delegated token is narrowed to the requested scope',
     {
       annotation: {
         type: 'subtitle',
@@ -297,7 +297,7 @@ test.describe('delegation security', () => {
   });
 
   test(
-    'CIB-11 the poll contract: pending, then a token only after a poll',
+    'the poll contract: pending, then a token only after a poll',
     {
       annotation: {
         type: 'subtitle',
@@ -378,7 +378,7 @@ test.describe('delegation security', () => {
     const again = await pollDelegation(teller.request, teller.bff, delegation.delegationId);
     if (!again.token) {
       logStep(
-        '[CIB-11] FINDING: a repeat poll re-exchanges the spent code instead of ' +
+        'FINDING: a repeat poll re-exchanges the spent code instead of ' +
           'returning the cached token (no cache short-circuit in delegate_poll)',
       );
     }
@@ -397,7 +397,7 @@ test.describe('delegation security', () => {
   // second poll) and maps `invalid_grant` to the contract `pending` status.
   // Two in-flight delegations therefore stay separate and each keeps its token.
   test(
-    'CIB-12 two delegations in flight stay separate',
+    'two delegations in flight stay separate',
     {
       annotation: {
         type: 'subtitle',
@@ -458,7 +458,7 @@ test.describe('delegation security', () => {
     const t1 = await pollUntilToken(teller.request, teller.bff, one);
     expect(t1.length, 'delegation one must mint a token').toBeGreaterThan(20);
     const t2 = await pollUntilToken(teller.request, teller.bff, two).catch((e: Error) => {
-      logStep(`[CIB-12] FINDING: delegation two poll failed - ${e.message}`);
+      logStep(`FINDING: delegation two poll failed - ${e.message}`);
       throw e;
     });
     expect(t2.length, 'delegation two must mint a token').toBeGreaterThan(20);

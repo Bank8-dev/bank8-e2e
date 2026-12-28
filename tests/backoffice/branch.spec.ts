@@ -101,7 +101,7 @@ interface Teller {
   drawer_account_id?: string;
 }
 
-test.describe('BRN-01..19 branch cash control', () => {
+test.describe('branch cash control', () => {
   let officeId = '';
   let tellerId = '';
   let drawerAccountId = '';
@@ -221,7 +221,7 @@ test.describe('BRN-01..19 branch cash control', () => {
   });
 
   test(
-    'BRN-01/02 an office has a hierarchy and a teller',
+    'an office has a hierarchy and a teller',
     {
       annotation: {
         type: 'subtitle',
@@ -263,13 +263,13 @@ test.describe('BRN-01..19 branch cash control', () => {
     await openSduiPage(admin.page, '/branch/offices');
     await waitForFlutterText(admin.page, 'Offices', 20_000);
     await waitForFlutterText(admin.page, visibleCode, 20_000);
-    logStep(`[BRN-01] the Offices page renders ${visibleCode}`);
+    logStep(`the Offices page renders ${visibleCode}`);
 
     await admin.close();
   });
 
   test(
-    'BRN-04 open a cashier session with a zero drawer',
+    'open a cashier session with a zero drawer',
     {
       annotation: {
         type: 'subtitle',
@@ -302,7 +302,7 @@ test.describe('BRN-01..19 branch cash control', () => {
   });
 
   test(
-    'BRN-05/06 the drawer follows cash in and out',
+    'the drawer follows cash in and out',
     {
       annotation: {
         type: 'subtitle',
@@ -387,7 +387,7 @@ test.describe('BRN-01..19 branch cash control', () => {
   });
 
   test(
-    'BRN-09 a movement reference is idempotent',
+    'a movement reference is idempotent',
     {
       annotation: {
         type: 'subtitle',
@@ -445,7 +445,7 @@ test.describe('BRN-01..19 branch cash control', () => {
   });
 
   test(
-    'BRN-12 closing with zero variance records nothing outstanding',
+    'closing with zero variance records nothing outstanding',
     {
       annotation: {
         type: 'subtitle',
@@ -499,7 +499,7 @@ test.describe('BRN-01..19 branch cash control', () => {
   });
 
   test(
-    'BRN-16/17 a vault transfer is two-phase',
+    'a vault transfer is two-phase',
     {
       annotation: {
         type: 'subtitle',
@@ -538,7 +538,7 @@ test.describe('BRN-01..19 branch cash control', () => {
 
     const t = transfer.body as { id?: string; status?: string };
     expect(t.status, 'a new vault transfer is in transit, not received').toBe('in_transit');
-    logStep(`[BRN-16] vault transfer ${t.id} in_transit`);
+    logStep(`vault transfer ${t.id} in_transit`);
 
     // Receiving completes it.
     const received = await postJson(request, `${branch}/v1/vault/transfers/${t.id}/receive`, {}, adminHeaders);

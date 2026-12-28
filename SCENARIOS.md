@@ -94,7 +94,7 @@ fleet is inbox/SSE (no FCM credentials), and `/delegate/status` alone never
 mints a token - only `/delegate/poll` does. Scenarios must assert on `poll` and
 `has_token`, and must not claim to prove push delivery.
 
-### CIB-01 Assisted link, customer already signed in
+### Assisted link, customer already signed in
 
 - **Persona:** Bob (staff), Alice (customer session open in a second context)
 - **Steps:** Bob signs in to eTeller -> Customer Search -> selects Alice ->
@@ -110,7 +110,7 @@ mints a token - only `/delegate/poll` does. Scenarios must assert on `poll` and
   delegation header returns an empty list or 403. That is the story: the teller
   never has standing access.
 
-### CIB-02 Assisted link requiring fresh authentication
+### Assisted link requiring fresh authentication
 
 - **Steps:** start the same delegation, open the link in a signed-out context.
 - **Assertions:** the page offers "Sign In & Authorize" rather than "Confirm";
@@ -120,7 +120,7 @@ mints a token - only `/delegate/poll` does. Scenarios must assert on `poll` and
 - **Why it matters:** this is the path a walk-in customer takes, and it is the
   one that exercises the hosted sign-in inside a CIBA context.
 
-### CIB-03 Decoupled device, web
+### Decoupled device, web
 
 - **Steps:** Bob starts `flow=ciba` -> eTeller renders "CIBA - Customer approves
   on device" and a short reference code -> Alice signs in to eBank -> Messages
@@ -132,9 +132,9 @@ mints a token - only `/delegate/poll` does. Scenarios must assert on `poll` and
   request).
 - **Do not claim:** push notification delivery. Assert the inbox, not FCM.
 
-### CIB-04 Denial
+### Denial
 
-- **Steps:** same as CIB-03, press "Deny" (or dismiss on the Auth page).
+- **Steps:** same as, press "Deny" (dismiss on the Auth page).
 - **Assertions:** teller page shows "Customer denied access"; `poll` returns
   `access_denied`; `has_token` stays false forever (poll again after a delay to
   prove it is terminal); no delegated read is possible; no token row exists for
@@ -142,7 +142,7 @@ mints a token - only `/delegate/poll` does. Scenarios must assert on `poll` and
 - **Why it matters:** a denial that still mints a token is the worst possible
   bug in this flow, and nothing tests it today.
 
-### CIB-05 Expiry
+### Expiry
 
 - **Steps:** start a delegation with the shortest accepted `requested_expiry`,
   then do not approve; let it lapse (or use a clock-independent path: start,
@@ -151,7 +151,7 @@ mints a token - only `/delegate/poll` does. Scenarios must assert on `poll` and
   expired"; a late approval attempt (Carol or Alice after expiry) is refused by
   Auth rather than reviving the request.
 
-### CIB-06 Wrong approver
+### Wrong approver
 
 - **Steps:** Bob requests access to Alice; Carol opens the assisted link (or
   posts `/v1/ciba/assisted/{id}/complete` with her bearer) and tries to
@@ -160,7 +160,7 @@ mints a token - only `/delegate/poll` does. Scenarios must assert on `poll` and
   request stays pending; Alice can still approve it afterwards.
 - **Status:** the binding exists in Auth today; there is no spec for it.
 
-### CIB-07 Delegated scope is actually narrowed
+### Delegated scope is actually narrowed
 
 - **Steps:** after a successful delegation, drive a teller action outside the
   granted scope set (for example an admin-only account status change, or a
@@ -169,14 +169,14 @@ mints a token - only `/delegate/poll` does. Scenarios must assert on `poll` and
   than a generic error; the read endpoints in scope still work. This proves the
   delegated token carries a scope intersection, not the teller's full set.
 
-### CIB-08 Ending the customer session revokes access
+### Ending the customer session revokes access
 
 - **Steps:** delegate, verify a read, press "End Customer Session".
 - **Assertions:** the shell drops `Customer: ...`; a further proxied read with
   the stale `X-BFF-Delegation` fails; `/delegate/status` no longer reports a
   token; a new delegation is required to serve again.
 
-### CIB-09 Anti-phishing binding message
+### Anti-phishing binding message
 
 - **Steps:** start a delegation whose binding message includes the amount and
   the teller's branch, for example `eTeller Deposit 500 CAD for Alice
@@ -185,7 +185,7 @@ mints a token - only `/delegate/poll` does. Scenarios must assert on `poll` and
   that text; the `short_code` on the teller screen matches the one on the
   customer page; a mismatch is never possible (assert equality, not presence).
 
-### CIB-10 Token shape (`act` claim and audience) - protocol level
+### Token shape (`act` claim and audience) - protocol level
 
 - **Steps:** complete a delegation, then introspect the delegated token (or read
   it from the BFF's poll response).
@@ -194,14 +194,14 @@ mints a token - only `/delegate/poll` does. Scenarios must assert on `poll` and
   scope set is the intersection. This is the only way to prove delegation is
   auditable, and today the suite never looks at the token.
 
-### CIB-11 Poll contract
+### Poll contract
 
 - **Steps:** poll before approval, poll rapidly, poll after approval.
 - **Assertions:** `authorization_pending` before approval; `slow_down` when
   polling faster than `interval`; `has_token` false until a successful `poll`
   (never true from `status` alone); `poll` idempotent once a token is cached.
 
-### CIB-12 Two tellers, two customers, no cross-talk
+### Two tellers, two customers, no cross-talk
 
 - **Steps:** Bob delegates Alice; Ivy delegates Carol; both approve; each
   teller performs a delegated read.
@@ -211,14 +211,14 @@ mints a token - only `/delegate/poll` does. Scenarios must assert on `poll` and
 - **Why it matters:** the BFF caches delegated tokens in Valkey keyed per
   delegation; a key collision would be a cross-customer data leak.
 
-### CIB-13 Backchannel logout mid-delegation
+### Backchannel logout mid-delegation
 
 - **Steps:** delegate; then kill the customer's Auth session via
   `POST /oauth/backchannel-logout`; attempt a delegated read.
 - **Assertions:** the read fails once the session is dead; the teller sees a
   clear "customer session ended" state rather than an empty account list.
 
-### CIB-14 Ping mode and its guard rails
+### Ping mode and its guard rails
 
 - **Steps:** start a delegation with `request_mode=ping` and a
   `client_notification_token`; approve; observe the notification endpoint; then
@@ -227,7 +227,7 @@ mints a token - only `/delegate/poll` does. Scenarios must assert on `poll` and
   the approved request; without the token the request is rejected with
   `invalid_request`; polling is still required to obtain tokens.
 
-### CIB-15 FAPI-CIBA profile negatives
+### FAPI-CIBA profile negatives
 
 - **Steps:** call `POST /oauth/bc-authorize` under the `fapi_ciba` profile with
   (a) no `binding_message`, (b) two identifier hints at once, (c) an unsigned
@@ -235,7 +235,7 @@ mints a token - only `/delegate/poll` does. Scenarios must assert on `poll` and
 - **Assertions:** each is `invalid_request`; the corresponding positive request
   succeeds. These are server-contract checks that belong next to suite4/suite8.
 
-### CIB-16 Android device approval (extend, do not replace)
+### Android device approval (extend, do not replace)
 
 - **Existing:** approval on a real device with OS-level foreground proof.
 - **Add:** the denial leg on device (tap "Deny", assert `access_denied`, assert
@@ -275,7 +275,7 @@ catalogue that origination is officer-driven.
 
 Bob has no `eteller:admin`; Ivy does. Every scenario below states which one.
 
-### TEL-01 Walk-in customer, full counter service (flagship)
+### Walk-in customer, full counter service (flagship)
 
 The composite that a branch actually performs in one sitting.
 
@@ -298,7 +298,7 @@ This single scenario touches onboarding, account opening, cash in, cash out,
 internal transfer, cheque clearing, receipts and branch cash control - the
 substance of a teller's day.
 
-### TEL-02 Cheque lifecycle
+### Cheque lifecycle
 
 Cheque deposit -> pending list -> Mark Cleared -> balance increases. A second
 run marks it Bounced -> the balance returns to the pre-deposit value.
@@ -307,7 +307,7 @@ durable half (ledger cheque clearing) is the known open question in
 `bank8-eteller/DESIGN.md` section 10. The scenario should assert the ledger
 effect; if it cannot, that is the finding.
 
-### TEL-03 Supervisor-only operations (negative + positive)
+### Supervisor-only operations (negative + positive)
 
 - Bob attempts Freeze on an account -> the control is absent or refuses.
 - Ivy freezes it -> status is `frozen` server-side; a subsequent debit is
@@ -315,13 +315,13 @@ effect; if it cannot, that is the finding.
 - The same pair for Manual Decisions (Approve/Reject) and Approval Tasks
   (Claim/Approve/Reject), each asserting the actor recorded on the task.
 
-### TEL-04 Posting batches and DLQ
+### Posting batches and DLQ
 
 Open Posting Batches -> select a batch -> instructions render; open DLQ -> a
 poisoned message is republished and disappears from the list. Assertion: the
 republish call is accepted and the item leaves the DLQ read.
 
-### TEL-05 Lending at the counter
+### Lending at the counter
 
 Loan book -> open a loan -> schedule and arrears render -> Disburse -> the
 borrower's account is credited and the loan account debited -> Repayment ->
@@ -330,20 +330,20 @@ pages are text cards, so create it through the API (LND-01 to LND-07) in the
 same spec. This is also the better place to exercise lending origination:
 eTeller is a real client with a real delegation, which the admin API is not.
 
-### TEL-06 Collections worklist
+### Collections worklist
 
 With a delinquent loan (past due beyond grace), the collections queue lists it
 worst-first with an ageing bucket. Assertion: ordering and bucket come from the
 server, not the client sort.
 
-### TEL-07 No standing customer access
+### No standing customer access
 
 After ending the customer session, every customer-scoped page in eTeller
 (Customer Detail, Cash Deposit, Withdrawal, Transfer, Open Account) refuses to
 load the previous customer's data. This is the negative half of the CIBA story
-and belongs next to CIB-08.
+and belongs next to.
 
-### TEL-08 Onboarding validation
+### Onboarding validation
 
 Onboard a customer with an email that already exists -> a clear duplicate
 refusal rather than a silent second record. Assert one customer row.
@@ -699,7 +699,7 @@ this scenario must create the run through that path or wait for X-01 to work.
 | PRO-03 | BFF proxy gate | `/proxy/auth`, `/proxy/app`, `/proxy/sys` are refused locally with no upstream call; `/proxy/{allowed}` forwards and injects the CSRF header |
 | PRO-04 | Delegation header required | A customer-scoped read without `X-BFF-Delegation` is refused; a forged delegation id is refused |
 | PRO-05 | JWKS rotation | A new kid appears and old tokens still verify within their lifetime |
-| PRO-06 | CIBA token-endpoint contract | `authorization_pending`, `slow_down`, `access_denied`, `expired_token` each produced by the real server (partially covered by CIB-11) |
+| PRO-06 | CIBA token-endpoint contract | `authorization_pending`, `slow_down`, `access_denied`, `expired_token` each produced by the real server (partially covered by) |
 | PRO-07 | Cross-tenant probe | A token from tenant A used on tenant B's host is refused and audited (suite 6 has the shape; add the audit assertion) |
 
 ---
@@ -735,7 +735,7 @@ The current design cannot carry this many scenarios: one serial describe block,
 6. **Mobile project.** Add a second Playwright project at a 412x915 viewport
    for the CUS-12 responsive smoke. Keep Chromium as the only engine, but stop
    pretending desktop is the only client.
-7. **Scenario IDs in test names.** `test('CIB-04 denial never mints a token')`
+7. **Scenario IDs in test names.** `test(' denial never mints a token')`
    so the catalogue and the run report can be joined.
 8. **Delete or wire the orphans.** `tests/android/alice_journey.spec.ts`,
    `fixtures/state.ts` and `fixtures/android-journey.mjs` are unreferenced; a
@@ -756,15 +756,15 @@ tests/
   customer/data-sharing.spec.ts        - CUS-07
   customer/loans.spec.ts               - CUS-09
   customer/session.spec.ts             - CUS-10
-  teller/counter-service.spec.ts       - TEL-01 (flagship)
-  teller/cheques.spec.ts               - TEL-02
-  teller/supervisor.spec.ts            - TEL-03, TEL-04
-  teller/lending.spec.ts               - TEL-05, TEL-06
-  teller/delegation-boundary.spec.ts   - TEL-07
-  ciba/assisted.spec.ts                - CIB-01, CIB-02, CIB-09
-  ciba/decoupled.spec.ts               - CIB-03, CIB-04, CIB-05
-  ciba/security.spec.ts                - CIB-06 to CIB-08, CIB-12, CIB-13
-  ciba/protocol.spec.ts                - CIB-10, CIB-11, CIB-14, CIB-15
+  teller/counter-service.spec.ts - (flagship)
+  teller/cheques.spec.ts
+  teller/supervisor.spec.ts -, 
+  teller/lending.spec.ts -, 
+  teller/delegation-boundary.spec.ts
+  ciba/assisted.spec.ts -, 
+  ciba/decoupled.spec.ts -, 
+  ciba/security.spec.ts - to, 
+  ciba/protocol.spec.ts -, 
   backoffice/ledger.spec.ts            - OPS-01 to OPS-06
   backoffice/payments-instructions.spec.ts - PAY-01 to PAY-07
   backoffice/payments-rules.spec.ts    - PAY-08 to PAY-11
@@ -800,13 +800,13 @@ tests/
 - Split the lifecycle spec into the layout above without changing behaviour
   (prove the split is green before adding scenarios).
 
-**Phase 1 - CIBA, in full.** CIB-01 to CIB-16. This is the highest-risk area
+**Phase 1 - CIBA, in full.** to. This is the highest-risk area
 and the one that most resembles a real bank interaction. Include the negatives
 in the same phase; a suite that only approves is a suite that cannot catch the
 bug that matters.
 
-**Phase 2 - teller and customer.** TEL-01 (flagship counter service), TEL-02,
-TEL-03, CUS-03 to CUS-07, CUS-09, CUS-10.
+**Phase 2 - teller and customer.** (flagship counter service),
+, CUS-03 to CUS-07, CUS-09, CUS-10.
 
 **Phase 3 - regulatory, in the order the code allows.** RPT-01 and CMP-05 are
 reachable now (obligation seeding and the alert-to-case lifecycle). X-01,
@@ -838,10 +838,10 @@ suite cannot drift apart.
 
 | Suite | Scenarios | Live result |
 |---|---|---|
-| `tests/ciba/assisted.spec.ts` | CIB-01, CIB-02, CIB-09 | **3 passing** |
-| `tests/ciba/security.spec.ts` | CIB-06, CIB-07, CIB-11 | **3 passing** |
-| `tests/ciba/security.spec.ts` | CIB-12 | skipped: two in-flight delegations mint no token |
-| `tests/ciba/decoupled.spec.ts` | CIB-03, CIB-04, CIB-05, CIB-08 | skipped: inbox delivery arrives empty |
+| `tests/ciba/assisted.spec.ts` |, | **3 passing** |
+| `tests/ciba/security.spec.ts` |, | **3 passing** |
+| `tests/ciba/security.spec.ts` | | skipped: two in-flight delegations mint no token |
+| `tests/ciba/decoupled.spec.ts` |, | skipped: inbox delivery arrives empty |
 | `tests/backoffice/payments-cards.spec.ts` | PAY-12, 13, 14, 15, 16, 18 | **6 passing** |
 | `tests/backoffice/payments-cards.spec.ts` | PAY-19 | skipped: `pay_api.rs` still non-transactional |
 | `tests/backoffice/payments-instructions.spec.ts` | PAY-01..07 | **7 passing** |
@@ -994,7 +994,7 @@ The shape is:
   ACC-01 to ACC-09, BRN-01 to BRN-20) rather than summarized. Lending and branch
   have real clients (eTeller loan book, Branch Shift), so those are driven
   through the UI; accounting is API-only.
-- **Three flagships that can be built now**: TEL-01 counter service, CIB-03
+- **Three flagships that can be built now**: counter service, 
   decoupled approval, and the CUS-03 to CUS-05 customer transfer path.
 - **One flagship that is blocked on product work**: X-01, the regulatory chain.
   The worker logic is complete and well-tested; the events arriving at it carry

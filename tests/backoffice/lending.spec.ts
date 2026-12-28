@@ -81,7 +81,7 @@ interface LoanProductRow {
 // catalogue is empty on every env. The spec creates its own product + version,
 // which is what an administrator would do.
 
-test.describe('LND-02..11 lending origination and servicing', () => {
+test.describe('lending origination and servicing', () => {
   let customerId = '';
   let depositAccountId = '';
   /** The loan's OWN position (a distinct account from the disbursement target). */
@@ -202,7 +202,7 @@ test.describe('LND-02..11 lending origination and servicing', () => {
   });
 
   test(
-    'LND-02 a schedule preview writes nothing',
+    'a schedule preview writes nothing',
     {
       annotation: {
         type: 'subtitle',
@@ -241,7 +241,7 @@ test.describe('LND-02..11 lending origination and servicing', () => {
   });
 
   test(
-    'LND-03 the schedule principal closes exactly',
+    'the schedule principal closes exactly',
     {
       annotation: {
         type: 'subtitle',
@@ -282,7 +282,7 @@ test.describe('LND-02..11 lending origination and servicing', () => {
   });
 
   test(
-    'LND-05/07/08 apply, approve, open, disburse',
+    'apply, approve, open, disburse',
     {
       annotation: {
         type: 'subtitle',
@@ -358,7 +358,7 @@ test.describe('LND-02..11 lending origination and servicing', () => {
       interest?: string;
     };
     const allocation = repayAck.allocation ?? repayAck;
-    logStep(`[LND-09] repayment allocation: ${JSON.stringify(allocation)}`);
+    logStep(`repayment allocation: ${JSON.stringify(allocation)}`);
     expect(
       allocation,
       'a repayment must persist how it was allocated (penalty/fee/interest/principal)',
@@ -374,13 +374,13 @@ test.describe('LND-02..11 lending origination and servicing', () => {
     await openSduiPage(admin.page, '/lending/loans');
     await waitForFlutterText(admin.page, 'Loans', 20_000);
     await waitForFlutterText(admin.page, visibleLoanId, 20_000);
-    logStep(`[LND-09] the Loans page renders ${visibleLoanId}`);
+    logStep(`the Loans page renders ${visibleLoanId}`);
 
     await admin.close();
   });
 
   test(
-    'LND-11 a repayment idempotency key posts once',
+    'a repayment idempotency key posts once',
     {
       annotation: {
         type: 'subtitle',

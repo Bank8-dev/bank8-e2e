@@ -37,9 +37,9 @@ test.describe.configure({ mode: 'serial' });
  */
 let adminHeaders: Record<string, string> = {};
 
-test.describe('PAY-01..07 instruction lifecycle', () => {
+test.describe('instruction lifecycle', () => {
   test(
-    'PAY-01 an instruction reaches a terminal state',
+    'an instruction reaches a terminal state',
     {
       annotation: {
         type: 'subtitle',
@@ -89,7 +89,7 @@ test.describe('PAY-01..07 instruction lifecycle', () => {
   });
 
   test(
-    'PAY-02 terminal states do not regress',
+    'terminal states do not regress',
     {
       annotation: {
         type: 'subtitle',
@@ -124,7 +124,7 @@ test.describe('PAY-01..07 instruction lifecycle', () => {
   });
 
   test(
-    'PAY-04 async cancel settles into cancelled',
+    'async cancel settles into cancelled',
     {
       annotation: {
         type: 'subtitle',
@@ -170,7 +170,7 @@ test.describe('PAY-01..07 instruction lifecycle', () => {
   });
 
   test(
-    'PAY-05 bulk retry tolerates a terminal item',
+    'bulk retry tolerates a terminal item',
     {
       annotation: {
         type: 'subtitle',
@@ -208,7 +208,7 @@ test.describe('PAY-01..07 instruction lifecycle', () => {
   });
 
   test(
-    'PAY-06 the same idempotency key creates one instruction',
+    'the same idempotency key creates one instruction',
     {
       annotation: {
         type: 'subtitle',
@@ -245,7 +245,7 @@ test.describe('PAY-01..07 instruction lifecycle', () => {
   });
 
   test(
-    'PAY-03 repair a failed instruction and retry',
+    'repair a failed instruction and retry',
     {
       annotation: {
         type: 'subtitle',
@@ -283,7 +283,7 @@ test.describe('PAY-01..07 instruction lifecycle', () => {
     await retryInstruction(staffContext.request, payments, adminHeaders, created.id);
 
     const after = await getInstruction(staffContext.request, payments, adminHeaders, created.id);
-    logStep(`[PAY-03] after repair+retry: ${String(after.body.state ?? after.body.status)}`);
+    logStep(`after repair+retry: ${String(after.body.state ?? after.body.status)}`);
     expect(
       ['pending', 'processing', 'completed', 'waiting'],
       'a repaired instruction must be able to move forward',
@@ -293,7 +293,7 @@ test.describe('PAY-01..07 instruction lifecycle', () => {
   });
 
   test(
-    'PAY-07 correlation id is preserved',
+    'correlation id is preserved',
     {
       annotation: {
         type: 'subtitle',

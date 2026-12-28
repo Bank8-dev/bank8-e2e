@@ -388,7 +388,7 @@ export async function globalSetup(): Promise<void> {
   // checks THESE names, and their setup-attached role carries the
   // listing's scopes - the live `principal.scopes` the vertical
   // scope-mirror policies evaluate against. The legacy snake_case groups
-  // (`sentin8:app:bank8_admin`) grant nothing (AUTH-3 retired them).
+  // (`sentin8:app:bank8_admin`) grant nothing (retired them).
   const adminInstanceGroup = instanceIds.get('bank8-admin');
   const tellerInstanceGroup = instanceIds.get('bank8-eteller');
   if (adminInstanceGroup) {

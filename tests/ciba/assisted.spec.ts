@@ -5,9 +5,9 @@
 
 // ciba/assisted.spec.ts - the ASSISTED-LINK delegation flows.
 //
-// CIB-01 customer already signed in   -> Confirm
-// CIB-02 customer signed out          -> Sign In & Authorize
-// CIB-09 anti-phishing binding message and short code match the teller screen
+// customer already signed in -> Confirm
+// customer signed out -> Sign In & Authorize
+// anti-phishing binding message and short code match the teller screen
 //
 // Two contexts throughout, because that is the real situation: Bob at the
 // branch terminal, Alice at her own browser. The delegation is STARTED on Bob's
@@ -139,9 +139,9 @@ async function openAccountAsCustomer(
 
 test.describe.configure({ mode: 'serial' });
 
-test.describe('CIB-01/02/09 assisted-link delegation', () => {
+test.describe('assisted-link delegation', () => {
   test(
-    'CIB-01 a signed-in customer confirms, and the teller gains access',
+    'a signed-in customer confirms, and the teller gains access',
     {
       annotation: {
         type: 'subtitle',
@@ -201,7 +201,7 @@ test.describe('CIB-01/02/09 assisted-link delegation', () => {
     await waitForFlutterText(customerPage, 'Signed in as', 5_000);
     await clickFlutterButton(customerPage, 'Confirm', true);
     await waitForFlutterText(customerPage, 'You are authenticated', 10_000);
-    logStep('[CIB-01] customer confirmed the assisted request');
+    logStep('customer confirmed the assisted request');
 
     const token = await pollUntilToken(teller.request, teller.bff, delegation);
     expect(token.length, 'a delegated token must be minted').toBeGreaterThan(20);
@@ -237,7 +237,7 @@ test.describe('CIB-01/02/09 assisted-link delegation', () => {
   });
 
   test(
-    'CIB-02 a signed-out customer must sign in and then authorize',
+    'a signed-out customer must sign in and then authorize',
     {
       annotation: {
         type: 'subtitle',
@@ -302,7 +302,7 @@ test.describe('CIB-01/02/09 assisted-link delegation', () => {
     await typeFlutterField(page, 'Password', Personas.alice.password!);
     await clickFlutterButton(page, 'Sign In & Authorize');
     await waitForFlutterText(page, 'You are authenticated', 15_000);
-    logStep('[CIB-02] signed-out customer authenticated and authorized');
+    logStep('signed-out customer authenticated and authorized');
 
     const cookies = await customerContext.cookies();
     expect(
@@ -318,7 +318,7 @@ test.describe('CIB-01/02/09 assisted-link delegation', () => {
   });
 
   test(
-    'CIB-09 the binding message and short code match on both sides',
+    'the binding message and short code match on both sides',
     {
       annotation: {
         type: 'subtitle',

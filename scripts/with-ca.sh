@@ -9,7 +9,7 @@
 # with, then invokes the supplied command.
 #
 # Nothing here is pinned to a domain or to one TLS family: the CA lives at
-# `{SENTIN8_ACME_DATA_DIR}/{SENTIN8_TLS_PQ_MODE}/ca/` (PQCA-1 namespaces the
+# `{SENTIN8_ACME_DATA_DIR}/{SENTIN8_TLS_PQ_MODE}/ca/` (namespaces the
 # hierarchy per transport posture, so classical/hybrid/exclusive are three
 # unrelated authorities), and the installed anchors carry the family name
 # (`sentin8-{family}-root-ca.crt`, acme DESIGN §4.0b). Both are resolved

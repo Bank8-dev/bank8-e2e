@@ -216,7 +216,7 @@ export async function signInOnAuth8(page: Page, email: string, password: string)
     logStep(`[step] signInOnAuth8: page already redirected away (session live) - skipping sign-in`);
     return;
   }
-  // Identifier-first two-step fill (auth-ui IDFIRST-1): step 1 collects
+  // Identifier-first two-step fill (auth-ui): step 1 collects
   // the email (Continue), then the credential step renders - password
   // field + "Sign in" (exact match so "Sign in with passkey" is never
   // clicked). Mirrors the platform suite's signInOnAuth8.
@@ -938,7 +938,7 @@ export async function clickFlutterCheckbox(page: Page, nearbyText: string): Prom
       // If still no match, try matching by the text of child elements (Flutter
       // may nest the display name in a child flt-semantics inside a container).
       // A checkbox's label is never a BUTTON/LINK: the auth-ui sign-up page's
-      // footer carries a "Terms of Service" link (CONFFIX-1) whose 16-char
+      // footer carries a "Terms of Service" link whose 16-char
       // text wins the shortest-partial match over the real 48-char label
       // "I accept the Terms of Service and Privacy Policy" and anchors the
       // closest-switch search on the footer (no switch within 80px - the

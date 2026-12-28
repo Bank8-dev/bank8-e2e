@@ -18,7 +18,7 @@ BFF8 proxy - platform setup happens in `tests/global-setup.ts` via the
 repo (`sentin8-e2e`). Per `AGENTS.md`, e2e **never touches the database
 directly** - no psql, no backdoor API access from the UI suites.
 
-**Scope (OBVERT-3)**: the recipient journey (the former eFintech /
+**Scope**: the recipient journey (the former eFintech /
 eOpenCA consent flow) lives in the openfin8 vertical's own suite,
 [`OpenFin8/openfin8-e2e`](https://github.com/OpenFin8/openfin8-e2e) -
 this suite covers bank8's services and apps only.
@@ -37,9 +37,9 @@ work and why, so coverage can be measured honestly.
 | Tenant auth flows | `tests/protocol/suite4_tenant_auth_flows.spec.ts` | HTTP-only: OIDC discovery, JWKS, token, health on tenant auth hosts. |
 | Tenant resolution | `tests/protocol/suite6_tenant_resolution_enforcement.spec.ts` | HTTP-only: cross-tenant isolation, host resolution, 401 on cross-tenant. |
 | Token exchange | `tests/protocol/suite8_token_exchange.spec.ts` | HTTP-only: RFC 8693 token-exchange protocol behavior. |
-| CIBA - assisted | `tests/ciba/assisted.spec.ts` | CIB-01/02/09: customer confirms while signed in, walks a signed-out customer through sign-in-then-authorize, and proves the binding message + short code match on both sides. |
-| CIBA - decoupled | `tests/ciba/decoupled.spec.ts` | CIB-03/04/05/08: inbox delivery, denial never mints a token, expiry is terminal, ending the session cuts access. Currently skipped (see `SCENARIOS.md`). |
-| CIBA - security | `tests/ciba/security.spec.ts` | CIB-06/07/11/12: wrong approver refused, delegated scope narrowed, poll contract, two delegations isolated. |
+| CIBA - assisted | `tests/ciba/assisted.spec.ts` |: customer confirms while signed in, walks a signed-out customer through sign-in-then-authorize, and proves the binding message + short code match on both sides. |
+| CIBA - decoupled | `tests/ciba/decoupled.spec.ts` |: inbox delivery, denial never mints a token, expiry is terminal, ending the session cuts access. Currently skipped (see `SCENARIOS.md`). |
+| CIBA - security | `tests/ciba/security.spec.ts` |: wrong approver refused, delegated scope narrowed, poll contract, two delegations isolated. |
 | Payments | `tests/backoffice/payments-*.spec.ts` | PAY-01..07 instructions, PAY-12..19 card lifecycle, PAY-22..25 mandates/metrics. Mutations currently skipped (see `SCENARIOS.md`). |
 | Lending | `tests/backoffice/lending.spec.ts` | LND-02/03/05/07/08/11: preview writes nothing, schedule closes exactly, apply-approve-open-disburse, repayment idempotency. |
 | Branch | `tests/backoffice/branch.spec.ts` | BRN-01..19: office/teller setup, drawer arithmetic, idempotency, zero-variance close, two-phase vault transfer. |

@@ -49,7 +49,7 @@ let adminHeaders: Record<string, string> = {};
 // `external|internal|bill`, and `GET /v1/payees` is the registry read (there is
 // no `/search` subpath).
 
-test.describe('PAY-22..25 mandates and directories', () => {
+test.describe('mandates and directories', () => {
   let customerId = '';
 
   test.beforeAll(async ({ meta, staffContext }) => {
@@ -78,7 +78,7 @@ test.describe('PAY-22..25 mandates and directories', () => {
   });
 
   test(
-    'PAY-22 a mandate records its limit and currency',
+    'a mandate records its limit and currency',
     {
       annotation: {
         type: 'subtitle',
@@ -109,7 +109,7 @@ test.describe('PAY-22..25 mandates and directories', () => {
   });
 
   test(
-    'PAY-23 an expired mandate cannot authorise a debit',
+    'an expired mandate cannot authorise a debit',
     {
       annotation: {
         type: 'subtitle',
@@ -169,7 +169,7 @@ test.describe('PAY-22..25 mandates and directories', () => {
   });
 
   test(
-    'PAY-24 the payee registry is searchable',
+    'the payee registry is searchable',
     {
       annotation: {
         type: 'subtitle',
@@ -217,7 +217,7 @@ test.describe('PAY-22..25 mandates and directories', () => {
   });
 
   test(
-    'PAY-29 metrics are readable and internally consistent',
+    'metrics are readable and internally consistent',
     {
       annotation: {
         type: 'subtitle',

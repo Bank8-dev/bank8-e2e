@@ -63,7 +63,7 @@ let adminHeaders: Record<string, string> = {};
 // pattern (72 `pool.acquire()` vs 4 `begin()`), so `create_card_order` runs with
 // no tenant context and answers "card not found" for a card it was just handed.
 
-test.describe('PAY-12..19 card lifecycle', () => {
+test.describe('card lifecycle', () => {
   let customerId = '';
 
   test.beforeAll(async ({ meta, staffContext }) => {
@@ -91,7 +91,7 @@ test.describe('PAY-12..19 card lifecycle', () => {
   });
 
   test(
-    'PAY-12 issue and activate a card',
+    'issue and activate a card',
     {
       annotation: {
         type: 'subtitle',
@@ -125,7 +125,7 @@ test.describe('PAY-12..19 card lifecycle', () => {
   });
 
   test(
-    'PAY-13 freeze suspends, unfreeze restores',
+    'freeze suspends, unfreeze restores',
     {
       annotation: {
         type: 'subtitle',
@@ -154,7 +154,7 @@ test.describe('PAY-12..19 card lifecycle', () => {
   });
 
   test(
-    'PAY-14 an illegal transition is refused',
+    'an illegal transition is refused',
     {
       annotation: {
         type: 'subtitle',
@@ -179,7 +179,7 @@ test.describe('PAY-12..19 card lifecycle', () => {
     if (replaced >= 300) {
       // Replace is not available on this deployment; assert the transition
       // rule directly through an invalid target instead of skipping silently.
-      logStep('[PAY-14] replace unavailable - asserting via double-activate');
+      logStep('replace unavailable - asserting via double-activate');
       const again = await cardAction(staffContext.request, payments, adminHeaders, card.id, 'activate');
       expect(again, 're-activating an active card is a no-op, not an error').toBeLessThan(400);
       await admin.close();
@@ -200,7 +200,7 @@ test.describe('PAY-12..19 card lifecycle', () => {
   });
 
   test(
-    'PAY-15 no response ever returns a full PAN',
+    'no response ever returns a full PAN',
     {
       annotation: {
         type: 'subtitle',
@@ -234,7 +234,7 @@ test.describe('PAY-12..19 card lifecycle', () => {
   });
 
   test(
-    'PAY-16 the PIN is set and wrong attempts fail',
+    'the PIN is set and wrong attempts fail',
     {
       annotation: {
         type: 'subtitle',
@@ -271,7 +271,7 @@ test.describe('PAY-12..19 card lifecycle', () => {
   });
 
   test(
-    'PAY-18 replacing a card disables the old one',
+    'replacing a card disables the old one',
     {
       annotation: {
         type: 'subtitle',
@@ -309,7 +309,7 @@ test.describe('PAY-12..19 card lifecycle', () => {
   // the card-order routes run with a live tenant context and see the card they
   // were handed.
   test(
-    'PAY-19 card orders are created per card and batched by id',
+    'card orders are created per card and batched by id',
     {
       annotation: {
         type: 'subtitle',

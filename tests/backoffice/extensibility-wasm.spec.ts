@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: Copyright Hamid Jahanzad <Hamid@Jahanzad.com>
 // SPDX-FileCopyrightText: Copyright Contributors to the Bank8:E2E
 // SPDX-License-Identifier: Apache-2.0
-// backoffice/extensibility-wasm.spec.ts - WASM-01..15, product extension.
+// backoffice/extensibility-wasm.spec.ts - product extension.
 //
 // Bank8 lets a tenant extend a PRODUCT with code: a Sentin8:Func module hooks a
 // lifecycle point (`pre_posting`, `post_posting`, `scheduled_event`,
@@ -20,22 +20,22 @@
 // The claims, each mapping to a distinct way the feature breaks:
 //
 //   1. Registration - upload/validate/activate works, and the registry accepts
-//      only the languages, hooks and imports it claims to (WASM-01, WASM-02).
+//      only the languages, hooks and imports it claims to.
 //   2. Execution    - a module really runs and its answer (accept/reject plus
-//      reason, directives, custom_data) reaches the caller (WASM-03), while a
-//      pre-ABI module is caught at execute rather than at post time (WASM-04).
+//      reason, directives, custom_data) reaches the caller, while a
+//      pre-ABI module is caught at execute rather than at post time.
 //   3. Pinning      - the version a product pins is the version that runs, and
-//      identical bytes do not fork the history (WASM-05).
+//      identical bytes do not fork the history.
 //   4. Hook surface - the host-function map a product advertises is mounted and
-//      is an allowlist (WASM-06), the module routes agree on which env a module
-//      lives in (WASM-07), and an unknown product does not resolve somebody
-//      else's module (WASM-08).
-//   5. Ledger       - simulation reaches the module and persists nothing
-//      (WASM-09), the contract catalogue answers (WASM-10), and the execution
-//      history is readable (WASM-11).
+//      is an allowlist, the module routes agree on which env a module
+//      lives in, and an unknown product does not resolve somebody
+//      else's module.
+//   5. Ledger       - simulation reaches the module and persists nothing,
+//      the contract catalogue answers, and the execution
+//      history is readable.
 //   6. Authz        - a customer session and a staff admin session both cannot
-//      reach the registry (WASM-12, WASM-13), and the ledger's Func proxy-back
-//      refuses a foreign env (WASM-14).
+//      reach the registry, and the ledger's Func proxy-back
+//      refuses a foreign env.
 //
 // SIX LIVE DEFECTS are recorded rather than papered over:
 //
@@ -43,25 +43,25 @@
 //     exist`. The handler selects it from `ledger.products`, but the column
 //     lives on `ledger.product_versions_ext` (`ledger.products` carries
 //     `modules`). The query fails before RLS is consulted, so the catalogue is a
-//     500 in every env, populated or not. -> WASM-10
+// 500 in every env, populated or not.
 //   • `POST /v1/contracts/simulate` answers 502 with
-//     `func execute pre_posting: Func HTTP error: status 403 Forbidden`. -> WASM-09
+// `func execute pre_posting: Func HTTP error: status 403 Forbidden`.
 //   • `POST /v1/logics/{id}/migrate-wasm` fails every step with the same Func
 //     403, so a tenant cannot migrate a Flow logic to WASM at all. Covered by
-//     the same missing grant as WASM-09; WASM-09 asserts the wording.
+// the same missing grant; the suite asserts the wording.
 //   • Only `POST /v1/modules` and `GET /v1/modules` read `?target_env_id`. `GET
 //     /v1/modules/{id}`, `/validate`, `/activate`, `/wasm`, `/execute` and
 //     `/modules/product/{id}/execute` all call `store::get_module(...,
 //     a.env_id(), ...)`, so a module uploaded into a tenant env can be listed
-//     there and then not fetched, validated, activated or executed. -> WASM-07
+// there and then not fetched, validated, activated or executed.
 //   • `POST /v1/modules` calls `runtime.validate(&bytes, &hooks, None)`, so the
 //     host-function allowlist - which `validate()` applies only when a map is
 //     supplied - never runs at admission. A module importing an invented host
 //     function uploads clean, validates clean and activates; it fails only when
-//     a posting finally executes it. -> WASM-02 (e)
+// a posting finally executes it.
 //   • `wasm_language` is constrained only by the `modules_wasm_language_check`
 //     DB constraint (`typescript` | `rust`), so an unsupported language is a 500
-//     from the database rather than a 400 from the handler. -> WASM-02 (g)
+// from the database rather than a 400 from the handler.
 //
 // One more follows from Func's TENANT model and was fixed alongside this suite:
 //
@@ -72,14 +72,13 @@
 //     tenant conjured from the query string), and any user session could
 //     enumerate any env by varying the param. Func now authorizes the
 //     crossing (admin scope or an enrolled func-granted m2m workload, else
-//     403) and 404s a non-existent env. -> WASM-16 (and WASM-12's cross-env
-//     read refusal)
+// 403) and 404s a non-existent env.
 //
 // Separately: no app registration in this workspace lists a `sentin8:func:*`
 // scope (checked across bank8-admin, bank8-ebank and bank8-eteller), so the
 // ledger's service identity cannot obtain
 // a Func grant and the person who authors products cannot register their code
-// from the app they use. -> WASM-09/10/13. Because of that grant gap, every
+// from the app they use. Because of that grant gap, every
 // POSITIVE test here runs as the platform identity via `sentin8-cli` - the only
 // caller that holds the scopes.
 //
@@ -89,7 +88,7 @@
 //     member, and every MUTATION is gated on `func:write` / `func:execute`.
 //   - A non-builtin `env` import is refused at EXECUTE time when no
 //     `callback_config` names it (§8.4), and honoured when one does. That is the
-//     allowlist working as designed, so WASM-02 asserts both halves.
+// allowlist working as designed, so the suite asserts both halves.
 import { test, expect } from '../../fixtures/strict.js';
 import { Personas, logStep } from '../../fixtures/index.js';
 import { openAdminSession } from '../../fixtures/admin-session.js';
@@ -133,7 +132,7 @@ interface Outcome {
  *
  * Left empty, which means "the caller's identity env" - the PLATFORM env. That
  * is not where a tenant's modules live, and the reason the lifecycle tests here
- * run there is the defect WASM-07 records: only `upload` and `list` honour
+ * run there is the defect records: only `upload` and `list` honour
  * `?target_env_id`, so a module created in a tenant env is addressable by id
  * from nowhere.
  */
@@ -155,7 +154,7 @@ let scopeEnv = '';
  * `env` matters: only `POST /v1/modules` and `GET /v1/modules` read
  * `?target_env_id`; every other module route scopes itself to the caller's own
  * env. Passing `env` therefore works for upload and list and is ignored by the
- * rest - WASM-07 asserts exactly that asymmetry.
+ * rest - asserts exactly that asymmetry.
  */
 async function call(
   service: string,
@@ -203,13 +202,13 @@ function countOf(body: unknown): number {
   const wrapped = (body as { data?: unknown } | null)?.data;
   return Array.isArray(wrapped) ? wrapped.length : 0;
 }
-test.describe('WASM-01..16 product extension by WASM module', () => {
+test.describe('product extension by WASM module', () => {
   /**
    * The env the lifecycle tests actually run in: the tenant env. Every route
    * accepts `?target_env_id`, so the lifecycle can run where a real tenant's
    * modules live instead of on the platform plane.
    *
-   * WASM-07 needs the CALLER's own env to prove a crossing, which is a
+   * needs the CALLER's own env to prove a crossing, which is a
    * different thing - see `callerEnv` below.
    */
   let envId = '';
@@ -266,7 +265,7 @@ test.describe('WASM-01..16 product extension by WASM module', () => {
   }
   // ── 1. Registration ───────────────────────────────────────────────────
   test(
-    'WASM-01 a typed module is uploaded, validated, activated and served back byte-identical',
+    'a typed module is uploaded, validated, activated and served back byte-identical',
     {
       annotation: {
         type: 'subtitle',
@@ -337,7 +336,7 @@ test.describe('WASM-01..16 product extension by WASM module', () => {
     },
   );
   test(
-    'WASM-02 the registry refuses a non-WASM binary, an unknown hook, a missing export, WASI, an unallowlisted import and a bad hash',
+    'the registry refuses a non-WASM binary, an unknown hook, a missing export, WASI, an unallowlisted import and a bad hash',
     {
       annotation: {
         type: 'subtitle',
@@ -471,7 +470,7 @@ test.describe('WASM-01..16 product extension by WASM module', () => {
   );
   // ── 2. Execution ──────────────────────────────────────────────────────
   test(
-    'WASM-03 an ACTIVE module executes and its answer - accept, reject, reason, directives - reaches the caller',
+    'an ACTIVE module executes and its answer - accept, reject, reason, directives - reaches the caller',
     {
       annotation: {
         type: 'subtitle',
@@ -542,7 +541,7 @@ test.describe('WASM-01..16 product extension by WASM module', () => {
     },
   );
   test(
-    'WASM-04 a module that predates the hook ABI uploads and validates but cannot execute',
+    'a module that predates the hook ABI uploads and validates but cannot execute',
     {
       annotation: {
         type: 'subtitle',
@@ -574,7 +573,7 @@ test.describe('WASM-01..16 product extension by WASM module', () => {
   );
   // ── 3. Pinning and versioning ─────────────────────────────────────────
   test(
-    'WASM-05 product-addressed execution runs the ACTIVE version, and identical bytes do not fork the history',
+    'product-addressed execution runs the ACTIVE version, and identical bytes do not fork the history',
     {
       annotation: {
         type: 'subtitle',
@@ -635,7 +634,7 @@ test.describe('WASM-01..16 product extension by WASM module', () => {
   );
   // ── 4. Host-function surface ──────────────────────────────────────────
   test(
-    'WASM-06 every host function a product advertises resolves to a mounted internal endpoint',
+    'every host function a product advertises resolves to a mounted internal endpoint',
     {
       annotation: {
         type: 'subtitle',
@@ -691,7 +690,7 @@ test.describe('WASM-01..16 product extension by WASM module', () => {
     },
   );
   test(
-    'WASM-07 every module route honours target_env_id, so a tenant can operate the code it registered',
+    'every module route honours target_env_id, so a tenant can operate the code it registered',
     {
       annotation: {
         type: 'subtitle',
@@ -775,7 +774,7 @@ test.describe('WASM-01..16 product extension by WASM module', () => {
   );
 
   test(
-    'WASM-08 product-addressed execution refuses an unknown product rather than guessing a module',
+    'product-addressed execution refuses an unknown product rather than guessing a module',
     {
       annotation: {
         type: 'subtitle',
@@ -807,7 +806,7 @@ test.describe('WASM-01..16 product extension by WASM module', () => {
   );
   // ── 5. Ledger integration ─────────────────────────────────────────────
   test(
-    'WASM-09 contract simulation reaches the module and writes no domain rows',
+    'contract simulation reaches the module and writes no domain rows',
     {
       annotation: {
         type: 'subtitle',
@@ -853,7 +852,7 @@ test.describe('WASM-01..16 product extension by WASM module', () => {
     },
   );
   test(
-    'WASM-10 the contract-module catalogue answers as a list',
+    'the contract-module catalogue answers as a list',
     {
       annotation: {
         type: 'subtitle',
@@ -883,7 +882,7 @@ test.describe('WASM-01..16 product extension by WASM module', () => {
   );
 
   test(
-    'WASM-11 contract events and supervisor contracts are readable lists',
+    'contract events and supervisor contracts are readable lists',
     {
       annotation: {
         type: 'subtitle',
@@ -906,7 +905,7 @@ test.describe('WASM-01..16 product extension by WASM module', () => {
   );
   // ── 6. Authorization ──────────────────────────────────────────────────
   test(
-    'WASM-12 a customer session can read the registry but cannot upload, activate or execute',
+    'a customer session can read the registry but cannot upload, activate or execute',
     {
       annotation: {
         type: 'subtitle',
@@ -1025,7 +1024,7 @@ test.describe('WASM-01..16 product extension by WASM module', () => {
   );
 
   test(
-    'WASM-13 a staff admin session reads its own env and cannot register code',
+    'a staff admin session reads its own env and cannot register code',
     {
       annotation: {
         type: 'subtitle',
@@ -1082,7 +1081,7 @@ test.describe('WASM-01..16 product extension by WASM module', () => {
   );
 
   test(
-    'WASM-14 the ledger refuses a Func proxy-back for another environment and accepts its own',
+    'the ledger refuses a Func proxy-back for another environment and accepts its own',
     {
       annotation: {
         type: 'subtitle',
@@ -1132,7 +1131,7 @@ test.describe('WASM-01..16 product extension by WASM module', () => {
 
   // ── 8. Environment boundary ─────────────────────────────────────────
   test(
-    'WASM-16 a well-formed env id cannot conjure a tenant out of the query string',
+    'a well-formed env id cannot conjure a tenant out of the query string',
     {
       annotation: {
         type: 'subtitle',
