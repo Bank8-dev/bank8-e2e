@@ -270,7 +270,7 @@ export async function globalSetup(): Promise<void> {
     const resp = await cliCall('app', 'POST', '/v1/app/setup', body, envId);
     // IDEMPOTENT: re-running the same run id hits "instance already exists",
     // which the app service reports as 409 OR as a 500 wrapping the unique
-    // violation. Both mean "already installed", and the auth-mode lookup below
+    // violation. Both mean "already installed", and the instance lookup below
     // resolves the existing instance - so only a genuinely different failure
     // should abort.
     if (resp.exitCode !== 0) {
@@ -283,24 +283,30 @@ export async function globalSetup(): Promise<void> {
         logStep(`[globalSetup] ${slug} already installed (same run window) - reusing`);
       }
     }
-    // Resolve the instance id via Sys's auth-mode API (the same lookup the
-    // BFF's F-A gate uses) - the F-A strict gate checks membership of the
-    // setup-provisioned `sentin8:app:{instance_id}` group in the token's
-    // auth env, and that group's role carries the listing's scopes (the
-    // live `principal.scopes` the vertical scope-mirror policies evaluate
-    // against). The setup response is a redirect envelope (no instance id).
+    // Resolve the instance id from the env's own instance list. Sys's
+    // `GET /v1/app-instance/auth-mode` is an M2M-only cross-tenant surface
+    // (`require_m2m_cross_tenant`), so a user token is refused with 403; the
+    // app service's admin data endpoint answers under the caller's env
+    // context with the same `id` the F-A gate's `sentin8:app:{instance_id}`
+    // group is keyed on. The setup response is a redirect envelope (no
+    // instance id).
     const hostname = `${slug}.${bill.envSlug}.${ibankOrgDomain}`;
-    const authMode = await cliCall(
-      'sys', 'GET',
-      `/v1/app-instance/auth-mode?hostname=${encodeURIComponent(hostname)}`,
-    );
-    assertCliOk(authMode, `globalSetup: auth-mode lookup for ${slug}`);
-    const body2 = authMode.json as { application_id?: string };
-    instanceIds.set(slug, body2.application_id ?? '');
+    const instances = await cliCall('app', 'GET', '/v1/admin/instances', undefined, envId);
+    assertCliOk(instances, `globalSetup: list app instances for ${slug}`);
+    const instanceRows =
+      (instances.json as Array<{ id: string; domain: string }> | undefined) ?? [];
+    const instanceRow = instanceRows.find((row) => row.domain === hostname);
+    if (!instanceRow) {
+      throw new Error(
+        `globalSetup: ${slug} instance ${hostname} not in the env instance list (` +
+          `${instanceRows.map((row) => row.domain).join(', ')})`,
+      );
+    }
+    instanceIds.set(slug, instanceRow.id);
     // Default hostname: {app_slug}.{env_slug}.{org.domain} - org.domain is
     // the platform-assigned domain ({slug}.{SENTIN8_DOMAIN}), NOT the
     // persona's .local string.
-    return `${slug}.${bill.envSlug}.${ibankOrgDomain}`;
+    return hostname;
   }
 
   const staffAuthUrl = `https://auth.staff.${ibankOrgDomain}`;
