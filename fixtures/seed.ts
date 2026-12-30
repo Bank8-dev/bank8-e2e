@@ -511,42 +511,58 @@ export async function openAccountViaApp(
   await clickFlutterButton(page, 'Products', true);
   await page.waitForTimeout(600);
   await waitForFlutterText(page, productName, 10_000);
-  // Click the CARD, not the name. The name also appears inside the card's own
-  // button label (`"iBank Checking iBank Checking Currency CAD"`), so clicking
-  // by NAME text can hit a label that carries no handler and nothing happens.
-  // The product card is the only button whose accessible name starts with the
-  // product and also mentions the currency.
-  const cardClicked = await page
-    .evaluate((name: string): boolean => {
-      const els = Array.from(document.querySelectorAll('flt-semantics'));
-      const candidates = els
-        .map((el) => ({ el: el as HTMLElement, text: (el.textContent ?? '').trim() }))
-        .filter(
-          (c) =>
-            c.text.startsWith(name) &&
-            /Currency|CAD/i.test(c.text) &&
-            c.el.getAttribute('role') === 'button',
-        );
-      const target = candidates[0];
-      if (!target) return false;
-      const r = target.el.getBoundingClientRect();
-      target.el.dispatchEvent(
-        new MouseEvent('click', {
-          bubbles: true,
-          cancelable: true,
-          clientX: r.x + r.width / 2,
-          clientY: r.y + r.height / 2,
-        }),
+
+  // The DETAIL FORM is the only screen that carries the nickname label, and
+  // "Open Account" is NOT a navigation signal: the products LIST renders one
+  // "Open Account" button per card (and each card's name also appears inside
+  // its own button label), so waiting for that text succeeds while still on
+  // the list. The click is dispatched a few times until the form appears: a
+  // click that lands while the list is still laying out is dropped silently
+  // (observed in the CIBA assisted suite - the page stayed on the list and
+  // the subsequent field lookup failed).
+  const nicknameLabel = 'Account Name (Nickname)';
+  let onDetailForm = false;
+  for (let attempt = 0; attempt < 5 && !onDetailForm; attempt++) {
+    // Click the CARD, not the name. The product card is the only button
+    // whose accessible name starts with the product and also mentions the
+    // currency - clicking by NAME can hit a label with no handler.
+    //
+    // Use Playwright's ROLE locator (what the lifecycle spec does): it
+    // resolves the accessibility tree, scrolls the card into view first, and
+    // clicks with a real pointer event. A raw `page.mouse.click` at a
+    // getBoundingClientRect centre is unreliable here - CanvasKit can keep
+    // duplicated/off-screen semantics nodes from a previous route, so the
+    // first rect can belong to a node the user cannot see (observed in the
+    // CIBA assisted suite: the page stayed on the product list).
+    const card = page.getByRole('button', { name: productName, exact: false }).first();
+    if ((await card.count()) > 0) {
+      await card.scrollIntoViewIfNeeded().catch(() => undefined);
+      await card.click({ force: true }).catch(async () => {
+        await clickFlutterButton(page, productName);
+      });
+    } else {
+      // Fall back to the text click, which still works when the card exposes
+      // a different accessible name.
+      await clickFlutterButton(page, productName);
+    }
+    // The detail form is the signal; anything shorter and the next lookup
+    // races the route transition.
+    onDetailForm = await waitForFlutterText(page, nicknameLabel, 5_000)
+      .then(() => true)
+      .catch(() => false);
+    if (!onDetailForm) {
+      logStep(
+        `[seed] product detail did not open for '${productName}' (attempt ${attempt + 1}) - retrying`,
       );
-      return true;
-    }, productName)
-    .catch(() => false);
-  if (!cardClicked) {
-    // Fall back to the text click, which still works when the card exposes a
-    // different accessible name.
-    await clickFlutterButton(page, productName);
+      await page.waitForTimeout(600);
+    }
   }
-  await page.waitForTimeout(600);
+  if (!onDetailForm) {
+    throw new Error(
+      `product detail form for '${productName}' never opened: ` +
+        (await getFlutterTexts(page).catch(() => [] as string[])).slice(0, 12).join(' | '),
+    );
+  }
   await waitForFlutterSemantics(page, 3_000);
   await waitForFlutterText(page, 'Open Account', 10_000);
 

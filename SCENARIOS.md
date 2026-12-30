@@ -846,18 +846,23 @@ suite cannot drift apart.
 | `tests/backoffice/payments-instructions.spec.ts` | PAY-01..07 | **7 passing** |
 | `tests/backoffice/payments-mandates.spec.ts` | PAY-22, 23, 24, 29 | **4 passing** |
 | `tests/backoffice/lending.spec.ts` | LND-02, 03, 05, 07, 08, 11 | **4 passing** |
-| `tests/backoffice/borrowing-base.spec.ts` | the collateral-backed credit line: ladder (draft + refusal of an out-of-range ceiling), line open with sweeps seeded disabled, a low-end collateral reading (a negative one refused), the derived-and-capped certificate (same-day recompute idempotent), the decision naming its certificate (retry returns the original, over-limit declines), one-source sweep toggle (the others untouched, an unseeded source 404s), the draws view carrying the merchant, and the branded certificate page when the instance is composed | **1 passing** |
+| `tests/backoffice/borrowing-base.spec.ts` | the collateral-backed credit line: ladder (draft + refusal of an out-of-range ceiling), line open with sweeps seeded disabled, a low-end collateral reading (a negative one refused), the derived-and-capped certificate (same-day recompute idempotent), the decision naming its certificate (retry returns the original, over-limit declines), the acquirer capture that posts the draw, one-source sweep toggle (the others untouched, an unseeded source 404s), the draws view carrying the merchant, and the branded certificate page when the instance is composed | **1 passing** |
 | `tests/backoffice/branch.spec.ts` | BRN-01/02, 04, 05/06, 09, 12, 16/17 | **6 passing** |
 | `tests/backoffice/accounting.spec.ts` | ACC-01, ACC-09 | **2 passing** |
 | `tests/backoffice/accounting.spec.ts` | ACC-03/04, ACC-06 | **passing** |
-| `tests/backoffice/regulatory.spec.ts` | reporting obligations/runs/submissions + regenerate refusal, risk limit upsert/validation/exposures + stress scenario, compliance onboarding create/queue/decide + decision guards + alerts | **7 passing** |
+| `tests/backoffice/extensibility-wasm.spec.ts` | WASM-01..16: upload/validation/activation round-trip, registry refusals, execution answers, hook-ABI gating, product pinning, host-function map, target_env_id on every module route, contract simulation, authz (customer + staff admin refused), ledger proxy-back envelope, phantom-env boundary | **15 passing** |
+| `tests/backoffice/regulatory.spec.ts` | reporting obligations/runs/submissions + regenerate refusal, risk limit upsert/validation/exposures + stress scenario, compliance onboarding create/queue/decide + decision guards + alerts | **6 passing** |
 | `tests/backoffice/sdui_pages.spec.ts` | every declared admin page of all eight services renders | **passing** |
+| `tests/bank8_lifecycle.spec.ts` | the serial admin + eBank + eTeller journey: products, sign-up, three accounts, CIBA delegation + cash deposit, eBank account check | **5 passing** |
+| `tests/protocol/suite4_*.spec.ts` | OIDC discovery, JWKS, token errors, health shape | **9 passing** |
+| `tests/protocol/suite6_*.spec.ts` | T1/T4/T6/T7/T8 host resolution, cross-tenant 401 | **7 passing** |
+| `tests/protocol/suite8_*.spec.ts` | RFC 8693 token-exchange negatives | **7 passing** |
 
 `npx playwright test` (the whole web suite - what `npm test` and the aggregation
 nightly run) covers every suite above. `make test-ciba` and `make
-test-backoffice` exit 0. Two skips remain, both conditional and documented in
-their specs: the branch 421 warm-up probe and the extensibility system-env
-guard.
+test-backoffice` exit 0. The two Android specs self-skip on the web leg
+(`test.skip(!isAndroid())`); the branch 421 warm-up probe and the extensibility
+system-env guard are conditional and named in their specs.
 
 ### The defects this work surfaced
 
@@ -869,6 +874,29 @@ specs name the ones that remain.
    signed in as `bob+{B}@a.co`. Auth answered `401 invalid credentials`, which is
    indistinguishable from a wrong password. Fixed: one id per invocation,
    pinned by the npm scripts and cached in `.tmp/run-id`.
+1b. **The CLI could not delegate a cross-env call.** `sentin8-cli call <service>
+   ... --env=<tenant>` delegates through `cli-delegator`, which unseals the
+   captain-sealed bootstrap enrollment record with `SENTIN8_AUTH_MASTER_KEY`.
+   The tree-root `.env` carries the key but the e2e loader dropped it, so the
+   CLI silently fell back to the stored SYSTEM-env user token and every
+   cross-env call in the WASM suite answered `403 caller has no role in the
+   target environment`. Fixed: `fixtures/env.ts` loads `SENTIN8_AUTH_MASTER_KEY`,
+   which `planeEnv()` passes to every CLI child.
+1c. **The delegated CSRF value is DERIVED, not the session id.** Since the
+   hardening change (`sessions::csrf_token_for`), `X-Sentin8-CSRF` must be the
+   HMAC derived from the session id; sending the session value is refused
+   `403 x-sentin8-csrf mismatch`. The fixture returned the `__session` cookie
+   as the CSRF header. Fixed: `establishAuthSessionViaApi` captures the
+   `csrf_token` from the sign-in reply and `readAuthSession` reads
+   `GET /v1/session` on the auth host derived from the cookie's registrable
+   domain.
+1d. **The BFF origin gate refused the suite's cookie-authenticated delegation
+   calls.** Every `/delegate/*` call rides the teller page's request context
+   (it carries the `bff-session` cookie) and sends no `Origin`; a cookie POST
+   without `Origin` is what the gate (sentin8-bff `origin.rs`) refuses as
+   unfakeable-by-a-hostile-page, so it answered `403 origin required`. Fixed:
+   the delegation fixture sends the same `Origin` a browser would, derived
+   from the BFF host (`https://{app-host}`).
 2. **Global setup was not idempotent.** Org, env, staff-user and app-install
    creation all failed on a reused run id, aborting setup before it wrote
    `test-meta.json`. Fixed: each is treated as "already provisioned - reuse".

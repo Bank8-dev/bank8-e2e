@@ -27,9 +27,18 @@ import { type Page, type BrowserContext, expect } from '@playwright/test';
  * the race against the on-demand Acme fetch (the cert lands ~100ms
  * later; observed `net::ERR_SSL_PROTOCOL_ERROR` on the very first
  * goto). One bounded retry absorbs that window for every caller.
+ *
+ * A BOOTSTRAP 502 is retried too: the app fetches its runtime context
+ * (`/v1/app/runtime/context`) through the proxy, which answers 502 while the
+ * instance is still registering (or its upstream cert is minting), and the
+ * app renders "Bootstrap error - BootstrapException: Failed to resolve runtime
+ * context: HTTP 502" with NO landing button. The navigation itself succeeded,
+ * so the transport-level catch never sees it (observed in the full-suite run:
+ * the admin app answered this way at the payments-cards step and the
+ * `Staff Sign In` lookup then failed).
  */
 export async function gotoCertWarm(page: Page, url: string): Promise<void> {
-  const deadline = Date.now() + 10_000;
+  const deadline = Date.now() + 45_000;
   for (let attempt = 0; ; attempt++) {
     try {
       // A cold app on a fresh env can exceed Playwright's default 30s
@@ -40,7 +49,6 @@ export async function gotoCertWarm(page: Page, url: string): Promise<void> {
         waitUntil: 'domcontentloaded',
         timeout: 60_000,
       });
-      return;
     } catch (e) {
       const msg = String(e);
       const transient =
@@ -52,7 +60,20 @@ export async function gotoCertWarm(page: Page, url: string): Promise<void> {
       if (!transient || Date.now() >= deadline) throw e;
       logStep(`[step] gotoCertWarm: attempt ${attempt} failed (${msg.slice(0, 80)}), retrying`);
       await page.waitForTimeout(750);
+      continue;
     }
+    // The page loaded - but the app may have painted a bootstrap error because
+    // its runtime-context fetch 502'd. Reload until the shell paints.
+    if (Date.now() >= deadline) return;
+    const bootstrapped = await page
+      .evaluate(() => {
+        const t = document.body?.innerText ?? '';
+        return t.includes('Bootstrap error') || t.includes('BootstrapException');
+      })
+      .catch(() => false);
+    if (!bootstrapped) return;
+    logStep(`[step] gotoCertWarm: bootstrap 502 at ${url}, reloading (attempt ${attempt + 1})`);
+    await page.waitForTimeout(1_000);
   }
 }
 

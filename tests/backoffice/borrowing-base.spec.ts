@@ -23,6 +23,9 @@
 //      day returns the SAME certificate.
 //   5. An authorization decides against that certificate and names the
 //      tranche it drew on; a re-sent reference returns the original.
+//   5b. The acquirer captures the approved decision: the draw posts from
+//      the line's funding account to the acquirer's settlement account,
+//      and only then does the draws view list it.
 //   6. The customer toggles one sweep source and only that one changes.
 //
 // Actors and transports (the topology matters - a wrong env here reads as
@@ -43,7 +46,13 @@
 
 import { test, expect } from '../../fixtures/strict.js';
 import { waitForFlutterSemantics } from '../../fixtures/harness.js';
-import { seedCustomerIdentity } from '../../fixtures/seed.js';
+import {
+  ensureRetailProducts,
+  openAccountViaApp,
+  seedCustomerIdentity,
+} from '../../fixtures/seed.js';
+import { openAdminSession } from '../../fixtures/admin-session.js';
+import { getJson } from '../../fixtures/api.js';
 import { customerSignIn } from '../../fixtures/sign-in.js';
 import { appOrigin, bffOrigin, tenantAuthOrigin } from '../../fixtures/tenant.js';
 import { cliCall, assertCliOk, logStep, Personas } from '../../fixtures/index.js';
@@ -192,21 +201,64 @@ test.describe('borrowing base', () => {
       ...session.mutationHeaders,
     };
 
+    // The line binds a REPAYMENT account - the customer's own, active,
+    // denominated CAD (DESIGN.md invariant 18). Nothing changes it later and
+    // the line API never returns it, so the account must exist before the
+    // line opens. Alice opens one through the app: a staff token cannot
+    // create a customer-held account, and the app handshake provisions her
+    // ledger customer row in this environment first.
+    //
+    // The retail catalogue is STAFF-OWNED data: the operator seeds it (the
+    // same public product API an administrator calls), then the app opens
+    // the account.
+    const admin = await openAdminSession(staffContext, meta);
+    await ensureRetailProducts(
+      request,
+      admin.proxy('bank8-ledger'),
+      { Authorization: `Bearer ${admin.bffSession}`, ...admin.mutationHeaders },
+    );
+    await openAccountViaApp(customerPage, 'iBank Checking', 'Borrowing Base Checking');
+
+    // Resolve the account id from ALICE's book through the eBank BFF her
+    // session is bound to (an admin-BFF read with her session is refused).
+    const aliceLedger = `${bffOrigin(meta.ebankHostname)}/proxy/bank8-ledger`;
+    const accountsRes = await getJson(request, `${aliceLedger}/v1/accounts`, customerHeaders);
+    expect(accountsRes.status, "Alice's accounts must be readable").toBeLessThan(300);
+    const aliceAccounts = Array.isArray(accountsRes.body)
+      ? (accountsRes.body as Array<{ id: string; nickname?: string }>)
+      : ((accountsRes.body as { data?: unknown }).data as Array<{
+          id: string;
+          nickname?: string;
+        }> | undefined) ?? [];
+    const repaymentAccountId =
+      aliceAccounts.find((a) => a.nickname === 'Borrowing Base Checking')?.id ?? '';
+    expect(
+      repaymentAccountId,
+      'the repayment account must exist before the line opens',
+    ).toBeTruthy();
+    await admin.close();
+
     // The customer opens the line through their OWN BFF: the fragment
     // grants lines:write, and the handler derives the holder from the
     // session subject, so the row lands in Alice's env as Alice's line.
     const openRes = await request.post(`${customerLending}/v1/credit-lines`, {
       headers: customerHeaders,
-      data: { customer_id: session.userId, denomination: 'CAD' },
+      data: {
+        customer_id: session.userId,
+        denomination: 'CAD',
+        repayment_account_id: repaymentAccountId,
+      },
       failOnStatusCode: false,
     });
     // A re-run may find the line already open (one per customer per env);
-    // both outcomes are correct.
+    // both outcomes are correct. Only a line opened by THIS run is freshly
+    // seeded - an existing one carries the toggles a previous run made.
     if (openRes.status() !== 200 && openRes.status() !== 409) {
       throw new Error(
         `opening a line failed: ${openRes.status()} ${await openRes.text()}`,
       );
     }
+    const lineOpenedFresh = openRes.status() === 200;
     const linesRes = await request.get(`${customerLending}/v1/credit-lines`, {
       headers: customerHeaders,
       failOnStatusCode: false,
@@ -227,10 +279,12 @@ test.describe('borrowing base', () => {
       'a line seeds its sweep catalog on open, so the list is never empty',
     ).toBeGreaterThan(0);
     for (const s of sweeps) {
-      expect(
-        s.enabled,
-        `sweep source ${s.source} must seed DISABLED - a sweep never activates itself`,
-      ).toBe(false);
+      if (lineOpenedFresh) {
+        expect(
+          s.enabled,
+          `sweep source ${s.source} must seed DISABLED - a sweep never activates itself`,
+        ).toBe(false);
+      }
       expect(s.label.length, 'a source renders a customer-facing label').toBeGreaterThan(0);
     }
 
@@ -396,6 +450,62 @@ test.describe('borrowing base', () => {
     expect(over.outcome, 'an over-limit purchase must decline').toBe('decline');
     expect(over.decline_reason).toBeTruthy();
     expect(num(over.approved_amount)).toBe(0);
+
+    // ── 5b. The acquirer captures the approved decision ──────────────────
+    // An approval is a reservation, not a draw: the draws view lists only
+    // what settled. The capture is the switch's act (bank8-payments in a
+    // real deployment), so it rides the operator passthrough and names the
+    // acquirer's settlement account the drawn amount lands in.
+    logStep('[borrowing-base] capturing the approved decision');
+    const settlementCall = await cliCall(
+      'bank8-ledger',
+      'GET',
+      '/v1/internal-accounts?product_type=clearing',
+      undefined,
+      prodEnv,
+    );
+    assertCliOk(settlementCall, 'the ledger must list its internal accounts');
+    const clearingAccounts = (
+      Array.isArray(settlementCall.json) ? settlementCall.json : []
+    ) as Array<{ id: string; denomination: string; status: string }>;
+    const settlementAccountId =
+      clearingAccounts.find(
+        (a) => a.denomination === 'CAD' && a.status === 'active',
+      )?.id ?? '';
+    expect(
+      settlementAccountId,
+      'the acquirer settlement account must exist before a draw can post',
+    ).toBeTruthy();
+
+    const captureCall = await cliCall(
+      'bank8-lending',
+      'POST',
+      `/v1/authorisations/${decision.id}/capture`,
+      {
+        settled_amount: '250.00',
+        destination_account_id: settlementAccountId,
+        capture_ref: `e2e-capture-${Date.now()}`,
+      },
+      prodEnv,
+    );
+    assertCliOk(captureCall, 'capturing an approved decision must draw');
+    const capture = captureCall.json as {
+      decision_id: string;
+      drawn_amount: string;
+      draw_posting_id: string;
+    };
+    expect(
+      capture.decision_id,
+      'the draw names the decision it was made from',
+    ).toBe(decision.id);
+    expect(
+      num(capture.drawn_amount),
+      'the draw carries the amount that settled',
+    ).toBe(250);
+    expect(
+      capture.draw_posting_id,
+      'the draw names the ledger posting that moved the money',
+    ).toBeTruthy();
 
     // ── 6. The customer toggles ONE sweep source ─────────────────────────
     logStep('[borrowing-base] toggling a sweep source');

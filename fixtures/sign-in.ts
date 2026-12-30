@@ -44,8 +44,11 @@ import type { Persona } from './testdata.js';
  *
  * Auth accepts either the `__session` cookie or `Authorization: Bearer
  * <session>`. Cookie-authenticated MUTATIONS additionally require
- * `X-Sentin8-CSRF` equal to that same session token. Returning both keeps the
- * caller from re-deriving the rule in every spec.
+ * `X-Sentin8-CSRF` - and since the hardening change (§3.22.1, F17) that value
+ * is a DERIVED token (HMAC of the session id, `sessions::csrf_token_for`),
+ * NEVER the session token itself. It is handed out by the service on sign-in
+ * and on `GET /v1/session`, so it must be READ, not guessed: sending the
+ * session value gets `403 x-sentin8-csrf mismatch`.
  */
 export interface AuthSession {
   /** The Auth session token (`__session`). */
@@ -64,10 +67,51 @@ export async function readAuthSession(context: BrowserContext): Promise<AuthSess
         (cookies.map((c) => `${c.name}@${c.domain}`).join(', ') || 'none'),
     );
   }
+  // The CSRF token is DERIVED from the session and not the session value: read
+  // it from the service's own session document. The context already carries the
+  // `__session` cookie for the auth host, so the read authenticates itself.
+  const csrf = await readDerivedCsrf(context, session.domain, session.value);
   return {
     session: session.value,
-    csrfHeaders: { 'X-Sentin8-CSRF': session.value },
+    csrfHeaders: csrf ? { 'X-Sentin8-CSRF': csrf } : {},
   };
+}
+
+/**
+ * Ask the auth service for its session document and return the derived CSRF
+ * token. Returns '' when the service cannot be reached - callers then send no
+ * CSRF header and see a 403 rather than a silent success with a guessed value.
+ *
+ * The `__session` cookie is scoped to the REGISTRABLE domain (`prod.{org}` for
+ * a tenant auth at `auth.prod.{org}`, `staff.{org}` for the staff auth at
+ * `auth.staff.{org}`) - the auth host itself is `auth.` + that domain. The
+ * cookie domain alone resolves to no host, so the service host must be derived.
+ */
+async function readDerivedCsrf(
+  context: BrowserContext,
+  cookieDomain: string,
+  sessionToken: string,
+): Promise<string> {
+  const domain = cookieDomain.replace(/^\./, '');
+  const candidates = [`https://auth.${domain}`, `https://${domain}`];
+  for (const host of candidates) {
+    try {
+      const res = await context.request.get(`${host}/v1/session`, {
+        headers: { Authorization: `Bearer ${sessionToken}` },
+        failOnStatusCode: false,
+      });
+      if (!res.ok()) continue;
+      const doc = (await res.json().catch(() => ({}))) as {
+        csrf_token?: string;
+        csrfToken?: string;
+      };
+      const csrf = doc.csrf_token ?? doc.csrfToken ?? '';
+      if (csrf) return csrf;
+    } catch {
+      // Try the next candidate host.
+    }
+  }
+  return '';
 }
 
 /** The BFF session id (`bff-session`), which is what the app proxies with. */
@@ -188,7 +232,7 @@ async function establishAuthSessionViaApi(
   authOrigin: string,
   email: string,
   password: string,
-): Promise<{ token: string; userId: string }> {
+): Promise<{ token: string; userId: string; csrf: string }> {
   const res = await page.request.post(`${authOrigin}/v1/sign-in`, {
     data: { email, password },
     failOnStatusCode: false,
@@ -204,9 +248,22 @@ async function establishAuthSessionViaApi(
   // `Authorization: Bearer <token>` for session-authenticated calls (bearer is
   // also exempt from the CSRF header rule). Returning it means callers do not
   // have to depend on the cookie surviving the whole redirect chain.
-  const body = (await res.json().catch(() => ({}))) as { token?: string; user_id?: string };
+  //
+  // `csrf_token` is the DERIVED double-submit value (never the session token
+  // itself, hardening §3.22.1 F17): cookie-authenticated mutations must send
+  // it in `X-Sentin8-CSRF`, so it is carried alongside the session.
+  const body = (await res.json().catch(() => ({}))) as {
+    token?: string;
+    user_id?: string;
+    csrf_token?: string;
+    csrfToken?: string;
+  };
   logStep(`[sign-in] auth session established for ${email} (HTTP ${res.status()}, token ${body.token ? 'yes' : 'EMPTY'})`);
-  return { token: body.token ?? '', userId: body.user_id ?? '' };
+  return {
+    token: body.token ?? '',
+    userId: body.user_id ?? '',
+    csrf: body.csrf_token ?? body.csrfToken ?? '',
+  };
 }
 
 /**
@@ -364,13 +421,16 @@ export async function customerSignIn(
   );
   await waitForFlutterSemantics(page, 3_000);
   const bffSession = await awaitBffSession(context);
-  const auth = await readAuthSession(context).catch(() => ({
+  const auth: AuthSession = await readAuthSession(context).catch(() => ({
     session: apiToken,
-    csrfHeaders: apiToken ? { 'X-Sentin8-CSRF': apiToken } : ({} as Record<string, string>),
+    csrfHeaders: {} as Record<string, string>,
   }));
-  // Prefer the token the service returned: it cannot be stale.
+  // Prefer the token the service returned: it cannot be stale. The CSRF value
+  // is the DERIVED double-submit token from the sign-in reply - NOT the session
+  // id, which the service refuses with `x-sentin8-csrf mismatch`.
+  const csrf = apiSession.csrf || auth.csrfHeaders['X-Sentin8-CSRF'] || '';
   const resolved: AuthSession = apiToken
-    ? { session: apiToken, csrfHeaders: { 'X-Sentin8-CSRF': apiToken } }
+    ? { session: apiToken, csrfHeaders: csrf ? { 'X-Sentin8-CSRF': csrf } : {} }
     : auth;
   // The app BFF requires `x-bff-csrf` on every mutation, and that token is a
   // value of its own (not the session id). Read it from the BFF's own session
@@ -492,7 +552,14 @@ export async function staffSignIn(
   // downgrade later calls to anonymous (which reads as "missing Authorization
   // header").
   const auth: AuthSession = apiToken
-    ? { session: apiToken, csrfHeaders: { 'X-Sentin8-CSRF': apiToken } }
+    ? {
+        session: apiToken,
+        csrfHeaders: apiSession.csrf
+          ? { 'X-Sentin8-CSRF': apiSession.csrf }
+          : await readAuthSession(context)
+              .then((s) => s.csrfHeaders)
+              .catch(() => ({} as Record<string, string>)),
+      }
     : await readAuthSession(context).catch(() => ({
         session: '',
         csrfHeaders: {} as Record<string, string>,

@@ -163,17 +163,12 @@ export async function postJsonRetrying(
   return last;
 }
 
-/**
- * Headers that let a cookie-authenticated Auth mutation pass the CSRF check.
- *
- * Auth requires `X-Sentin8-CSRF` to EQUAL the `__session` token for any
- * mutation authenticated by cookie. The value comes from the cookie the
- * browser already holds, so it is read per-call rather than cached.
- */
-export function csrfFromCookie(cookies: Array<{ name: string; value: string }>): Record<string, string> {
-  const session = cookies.find((c) => c.name === '__session');
-  return session ? { 'X-Sentin8-CSRF': session.value } : {};
-}
+// NOTE: there is no cookie-to-CSRF helper here. The `X-Sentin8-CSRF` value is a
+// DERIVED token (`sessions::csrf_token_for`), NOT the `__session` cookie value:
+// sending the session value is refused `403 x-sentin8-csrf mismatch`. Read it
+// from the sign-in reply or `GET /v1/session` via `readAuthSession()` in
+// `fixtures/sign-in.ts`; a bearer (`Authorization: Bearer <session>`) is exempt
+// from the CSRF rule altogether.
 
 /** Read one cookie value from a context, or '' when absent. */
 export async function cookieValue(

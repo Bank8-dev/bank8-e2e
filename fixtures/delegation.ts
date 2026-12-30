@@ -72,6 +72,24 @@ export interface StartDelegationOptions {
 }
 
 /**
+ * The `Origin` header a browser would send for a BFF host.
+ *
+ * The BFF's origin gate (sentin8-bff `origin.rs`, DESIGN.md §5) refuses any
+ * COOKIE-authenticated mutation that carries no `Origin` - a same-origin
+ * browser POST always carries one, so its absence is what a hostile page
+ * cannot forge. The suite's `/delegate/*` calls ride the teller PAGE's
+ * request context (it carries the `bff-session` cookie), so they are exactly
+ * that shape: the gate answers `403 origin required` unless the test sends
+ * the origin the app itself would (`https://{app-host}`, i.e. the BFF host
+ * with the leading `bff.` stripped).
+ */
+function originFor(bffBase: string): string {
+  const u = new URL(bffBase);
+  const host = u.hostname.startsWith('bff.') ? u.hostname.slice(4) : u.hostname;
+  return `${u.protocol}//${host}${u.port ? `:${u.port}` : ''}`;
+}
+
+/**
  * Start a delegation from the staff BFF.
  *
  * `bffBase` is the eTeller instance BFF (`https://bff.{eteller-host}`). It must
@@ -89,23 +107,11 @@ export async function startDelegation(
   // FIRST connection; the BFF's bc-authorize call can lose that race and
   // answer 502 "error sending request". Retry ONLY that transport shape - a
   // validation or scope failure is never retried.
-  let res = await postJson(request, `${bffBase}/delegate/start`, {
-    customer_id: opts.customerId,
-    flow: opts.flow ?? 'assisted_login',
-    scope: opts.scope ?? TELLER_DELEGATION_SCOPE,
-    binding_message: opts.bindingMessage,
-    login_hint: opts.loginHint,
-    reason: opts.reason ?? 'e2e teller session',
-    ...(opts.requestedExpiry !== undefined
-      ? { requested_expiry: opts.requestedExpiry }
-      : {}),
-  });
-  for (let attempt = 0; attempt < 3 && res.status === 502; attempt++) {
-    const detail = JSON.stringify(res.body ?? '');
-    if (!/error sending request|connection|tls|certificate/i.test(detail)) break;
-    logStep(`[delegation] bc-authorize transport race (attempt ${attempt + 1}) - retrying`);
-    await new Promise((r) => setTimeout(r, 2_000));
-    res = await postJson(request, `${bffBase}/delegate/start`, {
+  const origin = originFor(bffBase);
+  let res = await postJson(
+    request,
+    `${bffBase}/delegate/start`,
+    {
       customer_id: opts.customerId,
       flow: opts.flow ?? 'assisted_login',
       scope: opts.scope ?? TELLER_DELEGATION_SCOPE,
@@ -115,7 +121,30 @@ export async function startDelegation(
       ...(opts.requestedExpiry !== undefined
         ? { requested_expiry: opts.requestedExpiry }
         : {}),
-    });
+    },
+    { Origin: origin },
+  );
+  for (let attempt = 0; attempt < 3 && res.status === 502; attempt++) {
+    const detail = JSON.stringify(res.body ?? '');
+    if (!/error sending request|connection|tls|certificate/i.test(detail)) break;
+    logStep(`[delegation] bc-authorize transport race (attempt ${attempt + 1}) - retrying`);
+    await new Promise((r) => setTimeout(r, 2_000));
+    res = await postJson(
+      request,
+      `${bffBase}/delegate/start`,
+      {
+        customer_id: opts.customerId,
+        flow: opts.flow ?? 'assisted_login',
+        scope: opts.scope ?? TELLER_DELEGATION_SCOPE,
+        binding_message: opts.bindingMessage,
+        login_hint: opts.loginHint,
+        reason: opts.reason ?? 'e2e teller session',
+        ...(opts.requestedExpiry !== undefined
+          ? { requested_expiry: opts.requestedExpiry }
+          : {}),
+      },
+      { Origin: origin },
+    );
   }
   if (res.status >= 300) {
     throw new Error(
@@ -158,9 +187,12 @@ export async function pollDelegation(
   bffBase: string,
   delegationId: string,
 ): Promise<{ status: string; token: string | null }> {
-  const res = await postJson(request, `${bffBase}/delegate/poll`, {
-    delegation_id: delegationId,
-  });
+  const res = await postJson(
+    request,
+    `${bffBase}/delegate/poll`,
+    { delegation_id: delegationId },
+    { Origin: originFor(bffBase) },
+  );
   // A 502 with `invalid_grant` is a KNOWN BFF defect, not a test problem: the
   // proxy maps `authorization_pending` and `slow_down` to `status: "pending"`
   // but passes every other CIBA error straight through as `502`. Auth answers

@@ -35,6 +35,16 @@ const DOTENV_VARS = [
   'SENTIN8_TLS_CIPHER_PROFILE',
   'SENTIN8_TLS_CLIENT_AUTH',
   'SENTIN8_MTLS_CLIENT_AUTH',
+  // The CLI's delegation identity (hardening §3.23.4). Cross-env calls
+  // (`sentin8-cli call <service> ... --env=<tenant>`) delegate through
+  // `POST /delegate/access-token` on the cert-presenting `cli-delegator`
+  // transport, which unseals the captain-sealed bootstrap enrollment
+  // record with this key. Without it the CLI silently degrades to the
+  // stored user token - minted for the SYSTEM env - and every cross-env
+  // call is refused with `caller has no role in the target environment`.
+  // The tree-root `.env` carries it; `bank8/.env` (DSN-only) cuts off
+  // dotenvy's walk-up, so the loader must pass it on.
+  'SENTIN8_AUTH_MASTER_KEY',
 ] as const;
 
 function repoRoot(): string {

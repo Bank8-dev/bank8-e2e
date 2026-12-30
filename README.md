@@ -42,6 +42,7 @@ work and why, so coverage can be measured honestly.
 | CIBA - security | `tests/ciba/security.spec.ts` |: wrong approver refused, delegated scope narrowed, poll contract, two delegations isolated. |
 | Payments | `tests/backoffice/payments-*.spec.ts` | PAY-01..07 instructions, PAY-12..19 card lifecycle, PAY-22..25 mandates/metrics. |
 | Lending | `tests/backoffice/lending.spec.ts` | LND-02/03/05/07/08/11: preview writes nothing, schedule closes exactly, apply-approve-open-disburse, repayment idempotency. |
+| Borrowing base | `tests/backoffice/borrowing-base.spec.ts` | The collateral-backed credit line end to end: LTV ladder, line open with sweeps seeded disabled, low-end collateral reading, derived-and-capped certificate, decision naming its certificate, the acquirer capture that posts the draw, sweep toggle, draws view, and the branded certificate page. |
 | Branch | `tests/backoffice/branch.spec.ts` | BRN-01..19: office/teller setup, drawer arithmetic, idempotency, zero-variance close, two-phase vault transfer. |
 | Accounting | `tests/backoffice/accounting.spec.ts` | ACC-01/03/04/06/09: chart of accounts, journal projection exactly-once, balance proof, the documented missing period-close route. |
 | Regulatory | `tests/backoffice/regulatory.spec.ts` | Reporting obligations/runs/submissions, risk limits upsert + validation + exposures + stress scenario, compliance onboarding application create/queue/decide and alerts. |
@@ -144,6 +145,20 @@ posture vars (`SENTIN8_TLS_PQ_MODE`, `SENTIN8_TLS_CIPHER_PROFILE`,
 tree-root `.env` the fleet is booted from, and `fixtures/cli.ts`
 `planeEnv()` copies them into every CLI child - real-environment values
 always win. This mirrors the platform suite's DESIGN §4 invariant 7.
+
+## CLI delegation and the auth master key
+
+Cross-env CLI calls (`sentin8-cli call <service> ... --env=<tenant>`)
+delegate through `POST /delegate/access-token` on the cert-presenting
+`cli-delegator` transport, which unseals the captain-sealed bootstrap
+enrollment record (`$SENTIN8_RUN_DIR/bootstrap-enrollment.json.enc`) with
+`SENTIN8_AUTH_MASTER_KEY`. When the key is missing from the CLI child
+environment the CLI degrades silently: it prints a warning, uses the
+stored user token instead - minted for the SYSTEM env - and every
+cross-env call is refused with `403 caller has no role in the target
+environment`. `fixtures/env.ts` therefore loads `SENTIN8_AUTH_MASTER_KEY`
+from the tree-root `.env` so `planeEnv()` passes it on. The key never
+appears in output; only the CLI's own warning names the variable.
 
 ## Layout
 

@@ -1137,26 +1137,34 @@ test.describe('product extension by WASM module', () => {
         type: 'subtitle',
         description:
           'The env a request operates on is a security input, not a convenience filter: a ' +
-          'well-formed ?target_env_id that names no env must be a 404, not a 200 with an empty ' +
-          'list. Before the tenancy fix the platform identity could LIST and WRITE modules into ' +
-          'an env that exists in no table anywhere, because the RLS policy only echoed the env ' +
-          'it was handed.',
+          'well-formed ?target_env_id that names no env is refused (403 or 404), never a 200 ' +
+          'with an empty list. Before the tenancy fix a caller could LIST and WRITE modules ' +
+          'into an env that exists in no table anywhere, because the RLS policy only echoed ' +
+          'the env it was handed.',
       },
     },
     async () => {
       // A syntactically valid UUID that names no environment anywhere.
       const phantom = '00000000-0000-0000-0000-00000abc0001';
 
-      // Reads: a phantom env is a 404 that names the env, never an empty 200.
+      // Reads: a phantom env is refused before a single row is read - never a
+      // 200 with an empty list. The cross-env rule (func DESIGN.md §8,
+      // hardening §3.23.4) authorizes the target env FIRST: a user token
+      // holds no role in a phantom env (403), while a caller entitled to
+      // cross still finds no such env (404). Both refusals close the
+      // boundary; asserting the union pins the contract without pinning
+      // which of the two fires.
       const phantomList = await call('func', 'GET', '/v1/modules', undefined, phantom);
       expect(
-        phantomList.status,
-        `a phantom env read must be a 404, got ${phantomList.status}: ${brief(phantomList.raw)}`,
-      ).toBe(404);
-      expect(
-        phantomList.raw,
-        'the refusal must name the missing env so the trace stays diagnosable',
-      ).toMatch(/target environment .* not found/i);
+        [403, 404],
+        `a phantom env read must be refused, got ${phantomList.status}: ${brief(phantomList.raw)}`,
+      ).toContain(phantomList.status);
+      if (phantomList.status === 404) {
+        expect(
+          phantomList.raw,
+          'an existence refusal must name the missing env so the trace stays diagnosable',
+        ).toMatch(/target environment .* not found/i);
+      }
 
       // Writes: the same phantom env must not accept an upload either. The
       // pre-fix behaviour was a 200 with a module row.
@@ -1172,10 +1180,10 @@ test.describe('product extension by WASM module', () => {
         phantom,
       );
       expect(
-        phantomUpload.status,
+        [403, 404],
         `an upload into a phantom env must be refused, got ${phantomUpload.status}: ` +
           brief(phantomUpload.raw),
-      ).toBe(404);
+      ).toContain(phantomUpload.status);
 
       // A malformed env id is still a 400 naming the field.
       const malformed = await call('func', 'GET', '/v1/modules', undefined, 'not-a-uuid');
