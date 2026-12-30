@@ -38,12 +38,15 @@ work and why, so coverage can be measured honestly.
 | Tenant resolution | `tests/protocol/suite6_tenant_resolution_enforcement.spec.ts` | HTTP-only: cross-tenant isolation, host resolution, 401 on cross-tenant. |
 | Token exchange | `tests/protocol/suite8_token_exchange.spec.ts` | HTTP-only: RFC 8693 token-exchange protocol behavior. |
 | CIBA - assisted | `tests/ciba/assisted.spec.ts` |: customer confirms while signed in, walks a signed-out customer through sign-in-then-authorize, and proves the binding message + short code match on both sides. |
-| CIBA - decoupled | `tests/ciba/decoupled.spec.ts` |: inbox delivery, denial never mints a token, expiry is terminal, ending the session cuts access. Currently skipped (see `SCENARIOS.md`). |
+| CIBA - decoupled | `tests/ciba/decoupled.spec.ts` |: inbox delivery, denial never mints a token, expiry is terminal, ending the session cuts access. |
 | CIBA - security | `tests/ciba/security.spec.ts` |: wrong approver refused, delegated scope narrowed, poll contract, two delegations isolated. |
-| Payments | `tests/backoffice/payments-*.spec.ts` | PAY-01..07 instructions, PAY-12..19 card lifecycle, PAY-22..25 mandates/metrics. Mutations currently skipped (see `SCENARIOS.md`). |
+| Payments | `tests/backoffice/payments-*.spec.ts` | PAY-01..07 instructions, PAY-12..19 card lifecycle, PAY-22..25 mandates/metrics. |
 | Lending | `tests/backoffice/lending.spec.ts` | LND-02/03/05/07/08/11: preview writes nothing, schedule closes exactly, apply-approve-open-disburse, repayment idempotency. |
 | Branch | `tests/backoffice/branch.spec.ts` | BRN-01..19: office/teller setup, drawer arithmetic, idempotency, zero-variance close, two-phase vault transfer. |
 | Accounting | `tests/backoffice/accounting.spec.ts` | ACC-01/03/04/06/09: chart of accounts, journal projection exactly-once, balance proof, the documented missing period-close route. |
+| Regulatory | `tests/backoffice/regulatory.spec.ts` | Reporting obligations/runs/submissions, risk limits upsert + validation + exposures + stress scenario, compliance onboarding application create/queue/decide and alerts. |
+| Extensibility | `tests/backoffice/extensibility-wasm.spec.ts` | WASM module upload/validation/activation/execution, product-addressed execution, host functions, env scoping, contract simulation. |
+| Operator SDUI | `tests/backoffice/sdui_pages.spec.ts` | Every declared admin page of all eight services renders without an error state. |
 
 ### Fixtures
 
@@ -98,15 +101,23 @@ make install          # pnpm install + Chromium download
 ## Running
 
 ```bash
-# Full UI lifecycle (headed by default, failfast on first failure)
+# Whole web suite (lifecycle + protocol + ciba + backoffice + regulatory):
+# failfast on the first failure. This is what `npm test` runs, and what the
+# aggregation nightly invokes for every vertical.
+./scripts/with-ca.sh make test-web
+
+# Both legs: web (Playwright) then android (Patrol)
 ./scripts/with-ca.sh make test
 
-# Lifecycle / protocol suites individually
+# Individual suites
 ./scripts/with-ca.sh make test-lifecycle
 ./scripts/with-ca.sh make test-protocol
+./scripts/with-ca.sh make test-ciba
+./scripts/with-ca.sh make test-backoffice
+./scripts/with-ca.sh make test-regulatory
 
 # Direct runner invocation (equivalent)
-./scripts/with-ca.sh npx playwright test tests/bank8_lifecycle.spec.ts
+./scripts/with-ca.sh npx playwright test
 
 # Type check / HTML report
 make lint

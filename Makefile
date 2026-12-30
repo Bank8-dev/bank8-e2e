@@ -26,7 +26,7 @@ ifneq ($(CLI_BIN),)
 CLI_EXPORT := SENTIN8_CLI_BIN="$(CLI_BIN)"
 endif
 
-.PHONY: help install lint test test-web test-android test-android-patrol test-android-integration test-lifecycle test-protocol test-ciba test-backoffice test-payments test-lending test-branch test-accounting report clean
+.PHONY: help install lint test test-web test-android test-android-patrol test-android-integration test-lifecycle test-protocol test-ciba test-backoffice test-payments test-lending test-branch test-accounting test-regulatory report clean
 
 help: ## Show this help
 	@echo "bank8-e2e (Playwright e2e)"
@@ -86,6 +86,9 @@ test-branch: ## Branch only: offices, drawers, shift summary, vault transfers
 
 test-accounting: ## Accounting only: chart, journal projection, trial balance
 	@$(CLI_EXPORT) pnpm run test:accounting
+
+test-regulatory: ## Regulatory only: reporting, risk, compliance
+		@$(CLI_EXPORT) pnpm run test:regulatory
 
 report: ## Open the Playwright HTML report
 	@pnpm exec playwright show-report

@@ -38,6 +38,87 @@ interface Page {
  * reaches this list is an obvious omission at review time, and so the failure
  * message can name the exact page instead of "something on the console".
  */
+/**
+ * The four pages every service serves from the shared Shield policy-admin
+ * surface: the Policy Studio set list + decision feed (platform SDK
+ * `policy_page`) and the ReBAC/ABAC tables (`bank8::sdui`).
+ *
+ * `service` is the colon identity the definitions embed in the two Policy
+ * Studio titles - the page title is what proves the service answered, so the
+ * identity has to be the one the service passes.
+ */
+function platformPages(service: string): Page[] {
+  return [
+    { route: `/${service}/policy-sets`, title: `Policy Sets (Shield) - bank8:${service}` },
+    { route: `/${service}/policy-decisions`, title: `Policy Decisions - bank8:${service}` },
+    { route: `/${service}/relations`, title: 'Relations (ReBAC)' },
+    { route: `/${service}/attributes`, title: 'Principal Attributes (ABAC)' },
+  ];
+}
+
+/** Ledger's own pages, then the shared platform pages. */
+const LEDGER: Page[] = [
+  { route: '/ledger', title: 'Ledger Overview' },
+  { route: '/ledger/accounts', title: 'Accounts' },
+  { route: '/ledger/postings', title: 'Postings' },
+  { route: '/ledger/products', title: 'Products' },
+  { route: '/ledger/schedules', title: 'Schedules' },
+  { route: '/ledger/jobs', title: 'Jobs' },
+  { route: '/ledger/dlq', title: 'Dead-Letter Queue' },
+  { route: '/ledger/reconcile', title: 'Reconciliation' },
+  { route: '/ledger/balances', title: 'Balances' },
+  { route: '/ledger/parameters', title: 'Parameters' },
+  { route: '/ledger/restrictions', title: 'Restrictions' },
+  { route: '/ledger/flags', title: 'Flags' },
+  { route: '/ledger/customers', title: 'Customers' },
+  { route: '/ledger/statements', title: 'Statements' },
+  { route: '/ledger/settings', title: 'Ledger Settings' },
+  ...platformPages('ledger'),
+];
+
+/** Payments' own pages, then the shared platform pages. */
+const PAYMENTS: Page[] = [
+  { route: '/payments', title: 'Payments Overview' },
+  { route: '/payments/instructions', title: 'Instructions' },
+  { route: '/payments/payments', title: 'Payments' },
+  { route: '/payments/rules', title: 'Rules' },
+  { route: '/payments/cards', title: 'Cards' },
+  { route: '/payments/card-book', title: 'Card book' },
+  { route: '/payments/files', title: 'Files' },
+  { route: '/payments/integrations', title: 'Integrations' },
+  { route: '/payments/parameters', title: 'Parameters' },
+  { route: '/payments/cores', title: 'Cores' },
+  { route: '/payments/mandates', title: 'Mandates (BETA)' },
+  { route: '/payments/directories', title: 'Membership Directories' },
+  { route: '/payments/calendars', title: 'Calendars' },
+  { route: '/payments/decisions', title: 'Manual Decisions' },
+  { route: '/payments/simulator', title: 'Simulator' },
+  { route: '/payments/settings', title: 'Payments Settings' },
+  ...platformPages('payments'),
+];
+
+const REPORTING: Page[] = [
+  { route: '/reporting', title: 'Reporting Overview' },
+  { route: '/reporting/calendar', title: 'Filing Calendar' },
+  { route: '/reporting/runs', title: 'Filing Runs' },
+  ...platformPages('reporting'),
+];
+
+const RISK: Page[] = [
+  { route: '/risk', title: 'Risk Overview' },
+  { route: '/risk/limits', title: 'Limits' },
+  { route: '/risk/stress', title: 'Stress Scenarios' },
+  ...platformPages('risk'),
+];
+
+const COMPLIANCE: Page[] = [
+  { route: '/compliance', title: 'Compliance Overview' },
+  { route: '/compliance/alerts', title: 'Alert Queue' },
+  { route: '/compliance/cases', title: 'Case Investigation' },
+  { route: '/compliance/onboarding', title: 'Onboarding Queue' },
+  ...platformPages('compliance'),
+];
+
 const ACCOUNTING: Page[] = [
   { route: '/accounting', title: 'Accounting Overview' },
   { route: '/accounting/coa', title: 'Chart of Accounts' },
@@ -48,6 +129,7 @@ const ACCOUNTING: Page[] = [
   { route: '/accounting/periods', title: 'Periods' },
   { route: '/accounting/fx', title: 'FX Catalogue' },
   { route: '/accounting/revaluation', title: 'Revaluation' },
+  ...platformPages('accounting'),
 ];
 
 const LENDING: Page[] = [
@@ -59,6 +141,7 @@ const LENDING: Page[] = [
   { route: '/lending/collections', title: 'Collections' },
   { route: '/lending/collateral', title: 'Collateral' },
   { route: '/lending/config', title: 'Configuration' },
+  ...platformPages('lending'),
 ];
 
 const BRANCH: Page[] = [
@@ -69,6 +152,7 @@ const BRANCH: Page[] = [
   { route: '/branch/sessions', title: 'Cashier Sessions' },
   { route: '/branch/vault', title: 'Vault' },
   { route: '/branch/denominations', title: 'Denominations' },
+  ...platformPages('branch'),
 ];
 
 /** Navigate the admin shell to a hash route and let it fetch. */
@@ -143,30 +227,36 @@ async function expectPageRenders(
 
 test.describe('SDUI pages - every operator page renders', () => {
   test(
-    'every page of accounting, lending and branch loads without an error',
+    'every page of all eight services loads without an error',
     {
       annotation: {
         type: 'subtitle',
         description:
           'The console is the product surface, so a page that cannot load is a feature ' +
-          'an operator does not have. This walks all twenty-four SDUI pages and fails on ' +
-          'any error state, so a broken widget definition or a missing data endpoint is ' +
-          'caught even when no scenario happens to visit that page.',
+          'an operator does not have. This walks every declared SDUI page across the ' +
+          'eight services and fails on any error state, so a broken widget definition ' +
+          'or a missing data endpoint is caught even when no scenario happens to visit ' +
+          'that page.',
       },
     },
     async ({ meta, staffContext }) => {
-      // A full pass is 24 navigations with a network fetch each; the default
-      // 5-minute test budget is comfortable but be explicit about it.
-      test.setTimeout(240_000);
+      // A full pass is ~97 navigations with a network fetch each; the default
+      // 5-minute test budget is not enough, so be explicit about it.
+      test.setTimeout(600_000);
 
       const admin = await openAdminSession(staffContext, meta);
       await admin.page.evaluate(() => {
-        window.location.hash = '#/accounting';
+        window.location.hash = '#/ledger';
         window.dispatchEvent(new Event('hashchange'));
       });
       await waitForFlutterSemantics(admin.page, 20_000).catch(() => undefined);
 
       for (const [service, pages] of [
+        ['ledger', LEDGER],
+        ['payments', PAYMENTS],
+        ['reporting', REPORTING],
+        ['risk', RISK],
+        ['compliance', COMPLIANCE],
         ['accounting', ACCOUNTING],
         ['lending', LENDING],
         ['branch', BRANCH],

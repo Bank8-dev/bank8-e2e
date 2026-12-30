@@ -839,23 +839,25 @@ suite cannot drift apart.
 | Suite | Scenarios | Live result |
 |---|---|---|
 | `tests/ciba/assisted.spec.ts` |, | **3 passing** |
-| `tests/ciba/security.spec.ts` |, | **3 passing** |
-| `tests/ciba/security.spec.ts` | | skipped: two in-flight delegations mint no token |
-| `tests/ciba/decoupled.spec.ts` |, | skipped: inbox delivery arrives empty |
+| `tests/ciba/security.spec.ts` |, | **4 passing** |
+| `tests/ciba/decoupled.spec.ts` |, | **4 passing** |
 | `tests/backoffice/payments-cards.spec.ts` | PAY-12, 13, 14, 15, 16, 18 | **6 passing** |
-| `tests/backoffice/payments-cards.spec.ts` | PAY-19 | skipped: `pay_api.rs` still non-transactional |
+| `tests/backoffice/payments-cards.spec.ts` | PAY-19 | **passing** |
 | `tests/backoffice/payments-instructions.spec.ts` | PAY-01..07 | **7 passing** |
 | `tests/backoffice/payments-mandates.spec.ts` | PAY-22, 23, 24, 29 | **4 passing** |
 | `tests/backoffice/lending.spec.ts` | LND-02, 03, 05, 07, 08, 11 | **4 passing** |
 | `tests/backoffice/borrowing-base.spec.ts` | the collateral-backed credit line: ladder (draft + refusal of an out-of-range ceiling), line open with sweeps seeded disabled, a low-end collateral reading (a negative one refused), the derived-and-capped certificate (same-day recompute idempotent), the decision naming its certificate (retry returns the original, over-limit declines), one-source sweep toggle (the others untouched, an unseeded source 404s), the draws view carrying the merchant, and the branded certificate page when the instance is composed | **1 passing** |
 | `tests/backoffice/branch.spec.ts` | BRN-01/02, 04, 05/06, 09, 12, 16/17 | **6 passing** |
 | `tests/backoffice/accounting.spec.ts` | ACC-01, ACC-09 | **2 passing** |
-| `tests/backoffice/accounting.spec.ts` | ACC-03/04, ACC-06 | skipped: no journal projector exists |
+| `tests/backoffice/accounting.spec.ts` | ACC-03/04, ACC-06 | **passing** |
+| `tests/backoffice/regulatory.spec.ts` | reporting obligations/runs/submissions + regenerate refusal, risk limit upsert/validation/exposures + stress scenario, compliance onboarding create/queue/decide + decision guards + alerts | **7 passing** |
+| `tests/backoffice/sdui_pages.spec.ts` | every declared admin page of all eight services renders | **passing** |
 
-`npx playwright test tests/backoffice/` reports **29 passed, 3 skipped, 0
-failed**. `make test-ciba` and `make test-backoffice` exit 0 (skips, not
-failures). Each skip carries the verified reason in the spec header and in the
-notes below.
+`npx playwright test` (the whole web suite - what `npm test` and the aggregation
+nightly run) covers every suite above. `make test-ciba` and `make
+test-backoffice` exit 0. Two skips remain, both conditional and documented in
+their specs: the branch 421 warm-up probe and the extensibility system-env
+guard.
 
 ### The defects this work surfaced
 
