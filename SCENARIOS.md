@@ -859,10 +859,11 @@ suite cannot drift apart.
 | `tests/protocol/suite8_*.spec.ts` | RFC 8693 token-exchange negatives | **7 passing** |
 
 `npx playwright test` (the whole web suite - what `npm test` and the aggregation
-nightly run) covers every suite above. `make test-ciba` and `make
-test-backoffice` exit 0. The two Android specs self-skip on the web leg
-(`test.skip(!isAndroid())`); the branch 421 warm-up probe and the extensibility
-system-env guard are conditional and named in their specs.
+nightly run) covers every suite above: **94 passed, 2 skipped, 0 failed** (41.6
+min, one worker, a warm run). The two skips are the Android specs, which
+self-skip on the web leg (`test.skip(!isAndroid())`); the branch 421 warm-up
+probe and the extensibility system-env guard are conditional and named in their
+specs. `make test-ciba` and `make test-backoffice` exit 0.
 
 ### The defects this work surfaced
 
