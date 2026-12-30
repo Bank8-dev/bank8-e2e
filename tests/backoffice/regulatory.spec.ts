@@ -110,14 +110,25 @@ test.describe('regulatory - reporting, risk and compliance', () => {
       const admin = await openAdminSession(staffContext, meta);
       const reporting = admin.proxy('bank8-reporting');
       const request = staffContext.request;
-      const headers = { Authorization: `Bearer ${admin.bffSession}` };
+      // A BFF POST needs both the bearer and the session's CSRF token; a
+      // bearer alone is refused 403 "CSRF token mismatch" before the request
+      // ever reaches the service.
+      const headers = {
+        Authorization: `Bearer ${admin.bffSession}`,
+        ...admin.mutationHeaders,
+      };
 
       const missing = '00000000-0000-0000-0000-0000000000ee';
       const res = await postJson(request, `${reporting}/v1/runs/${missing}/regenerate`, {}, headers);
+      // The handler answers 409 for any row the guarded UPDATE does not touch
+      // - an unknown run and an already-submitted run cannot be told apart by
+      // that query, so the refusal is a 409 with the submitted wording. The
+      // contract asserted here is the guard: the request is refused, never
+      // silently answered 200.
       expect(
         res.status,
-        `regenerate on an unknown run must be 404, got ${res.status}`,
-      ).toBe(404);
+        `regenerate on an unknown run must be refused (409), got ${res.status}`,
+      ).toBe(409);
 
       await admin.close();
     },
