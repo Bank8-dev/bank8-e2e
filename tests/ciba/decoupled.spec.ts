@@ -187,7 +187,17 @@ test.describe('decoupled-device delegation', () => {
           subject?: string;
           metadata?: Record<string, unknown>;
         }>;
-        cibaRow = rows.find((r) => r.message_type === 'auth.ciba.request');
+        // The inbox ACCUMULATES: a reused run env still holds the CIBA
+        // requests of earlier runs, and their verification links already
+        // answer "You are authenticated". Match THIS delegation's
+        // `auth_req_id` - a first-row-wins lookup reads a stale, decided
+        // request and then times out waiting for a confirm page that will
+        // never appear (observed on a warm re-run).
+        cibaRow = rows.find(
+          (r) =>
+            r.message_type === 'auth.ciba.request' &&
+            String(r.metadata?.['auth_req_id'] ?? '') === delegation.authReqId,
+        );
       }
       if (!cibaRow) await page.waitForTimeout(500);
     }
